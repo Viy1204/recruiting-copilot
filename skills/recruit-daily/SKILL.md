@@ -44,7 +44,7 @@ node skills/recruit-board/scripts/role-context.mjs --workspace "<workspace>" --r
 Boss 与猎聘的寻源、查未读和读简历必须通过 `boss` / `liepin` CLI 执行，不得降级为宿主自带浏览器工具（如 Cindy `user-browser`），原因与后台运行规则见 [`references/channels.md`](references/channels.md)。
 
 1. **查未处理**：
-   - `boss list --unread`（角标 > 0 才有）
+   - `boss list --unread`（首屏 40 条，角标 > 0 才有）；若平台未读或新招呼积压超过 40 条，改用 `boss list --all --unread`、`boss list --limit <N> --unread` 或 `boss list --tab 新招呼 --all --unread`（需 `boss-cli` `0.8.12+`）避免漏掉窗口外候选人。
    - `liepin chatlist --json`，过滤 `unread_count` 非 "0"。
    - **有未读**：逐个按 CONTEXT 硬规则判 → 该回复的回复、该要简历的要、
      该排除的**先通过 `ledger.mjs upsert` 记台账等用户确认**（绝不自动点"不合适"）。
