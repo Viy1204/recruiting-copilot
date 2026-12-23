@@ -95,7 +95,7 @@ cd recruiting-copilot
 sh skills/recruit-init/scripts/install-dependencies.sh
 ```
 
-安装器默认使用 BOSS 维护包 `@viyzhu/boss-cli-fork@0.8.13` 和猎聘包 `@viyzhu/liepin-cli`。BOSS 的源码仓库是 [Viy1204/boss-cli](https://github.com/Viy1204/boss-cli)，安装后的命令仍叫 `boss`。需要自定来源时使用 `BOSS_CLI_SOURCE` 或 `LIEPIN_CLI_SOURCE`。
+安装器默认使用 BOSS 维护包 `@viyzhu/boss-cli-fork@0.8.14` 和猎聘包 `@viyzhu/liepin-cli`。BOSS 的源码仓库是 [Viy1204/boss-cli](https://github.com/Viy1204/boss-cli)，安装后的命令仍叫 `boss`。需要自定来源时使用 `BOSS_CLI_SOURCE` 或 `LIEPIN_CLI_SOURCE`。
 
 收藏功能与本次预览修正需要 BOSS CLI **0.8.8 或更高版本**。已有安装按[升级 BOSS CLI](#升级-boss-cli-以使用收藏)单独升级。
 
@@ -113,7 +113,7 @@ AI 会询问工作区位置，建立模板和各工具的 Skill 入口，再逐�
 
 #### 3. 核对 BOSS CLI 版本并完成人工登录
 
-默认依赖安装器已安装 BOSS CLI 0.8.13。可执行 `boss version` 确认版本，再继续下方登录。
+默认依赖安装器已安装 BOSS CLI 0.8.14。可执行 `boss version` 确认版本，再继续下方登录。
 
 BOSS 使用：
 
@@ -142,7 +142,7 @@ BOSS CLI 与 recruiting-copilot 独立发版。收藏功能从 BOSS CLI 0.8.8 �
 安装或升级 BOSS CLI。
 
 ```bash
-npm install -g @viyzhu/boss-cli-fork@0.8.13 --registry=https://registry.npmjs.org/
+npm install -g @viyzhu/boss-cli-fork@0.8.14 --registry=https://registry.npmjs.org/
 ```
 
 核对输出中的包名和版本。
@@ -151,7 +151,7 @@ npm install -g @viyzhu/boss-cli-fork@0.8.13 --registry=https://registry.npmjs.or
 boss version
 ```
 
-应看到 `@viyzhu/boss-cli-fork`，版本为 `0.8.13`。这一版为搜索池 `boss greet --dry-run` 增加单在线职位与默认职位记忆的点击前直发保护，并在点击后无确认弹层（`none`）时输出脱敏诊断（弹层计数、按钮变化、瞬时 toast 与相关接口响应，见 [BOSS CLI 0.8.13 正式版](https://github.com/Viy1204/boss-cli/releases/tag/v0.8.13)）；同时延续 0.8.12 `boss list` 翻页、0.8.11 VIP 推广层识别与 0.8.10 默认有头不前置。在线简历的权限与额度仍以账号权益和平台实际提示为准。
+应看到 `@viyzhu/boss-cli-fork`，版本为 `0.8.14`。这一版为 `boss search` 新增 `--exclude-viewed`（「过滤近14天查看」）与 `--exclude-colleague-exchange`（「近30天未和同事交换简历」）排除开关，补齐搜索快照行引用（`--snapshot-ref`）并修复活跃文案变动、下拉加载追加及已沟通删卡引发的误拦截，同时修复后台窗口 Vue 离场过渡冻结和确认层默认记忆开聊职位导致的卡死（见 [BOSS CLI 0.8.14 正式版](https://github.com/Viy1204/boss-cli/releases/tag/v0.8.14)）；同时延续 0.8.13 诊断、0.8.12 `boss list` 翻页与 0.8.10 默认有头不前置。在线简历的权限与额度仍以账号权益和平台实际提示为准。
 
 工作区与 Skill 文件的升级仍按[已有工作区升级说明](docs/releases/v0.9.0.md#升级已有工作区)执行。
 
