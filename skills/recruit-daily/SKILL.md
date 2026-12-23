@@ -53,7 +53,8 @@ Boss 与猎聘的寻源、查未读和读简历必须通过 `boss` / `liepin` CL
 2. **定寻源岗位与优先级**：读 CONTEXT「在招岗位与优先级」（或 `node skills/recruit-board/scripts/roles.mjs list --workspace "<workspace>"`），只对状态为 `在招` 的岗位按优先级分配今天的额度。
 
 3. **双通道 × 双入口寻源**（每个目标岗都跑），命令与坑见 channels.md：
-   - **boss**：人才库 `boss search <词> --job <岗>` + 推荐 `boss recommend <岗>`。
+   - **boss**：人才库 `boss search <词> --job <岗> [--exclude-viewed] [--exclude-colleague-exchange]` + 推荐 `boss recommend <岗>`。
+     日常主动寻源若本机 `boss-cli` 支持排除参数（`boss help` 含 `--exclude-viewed` / `--exclude-colleague-exchange`），默认加 `--exclude-viewed --exclude-colleague-exchange` 勾选「过滤近14天查看」与「近30天未和同事交换简历」，减少重复触达与同岗多 HR 抢人；若需复查近14天看过的特定人选则按需去掉。
      （`boss positions` 当前读不出职位，别拿它拿岗位槽位——岗位名直接用 CONTEXT 里的。）
    - **猎聘**：`liepin joblist --json` 拿 ejobId → `liepin search "<词>" --city <城市> --json` + `liepin recommend --json`。
    - 搜索词取自 `role-context.mjs` 输出或 `_internal/<slug>.md` 的 `## 当前搜索词卡片` 有效词（旧表自动取最近 2 轮）。
@@ -96,10 +97,10 @@ Boss 与猎聘的寻源、查未读和读简历必须通过 `boss` / `liepin` CL
 - **默认逐个/批量打招呼前必须用户确认**（不群发）。用户在本轮**明确授权**"合适的直接打招呼"
   即视为本轮的持续授权，可直接打，但**逐一回报**打了谁与核验结果；跨轮不自动延续，明天要重新授权。沿用本轮已确认的消耗授权，未覆盖的换卡或重试先问用户。
 - **boss 搜索池打招呼没有自动模式**（`--greet auto` 不存在）：只能 `boss search` 之后
-  `boss greet --index <序号> --job "<拟联系岗位的唯一关键词>"` 一个一个点，**消耗开聊权益或畅聊卡且不可撤回**。
+  `boss greet --index <序号> --snapshot-ref <引用> --job "<拟联系岗位的唯一关键词>"`（支持快照引用的版本必须原样沿用结果行末尾的 `--snapshot-ref`；`0.8.13` 及以下不带 `--snapshot-ref`）一个一个点，**消耗开聊权益或畅聊卡且不可撤回**。
   `--dry-run` 在 `0.8.13+` 会先检查单在线职位、默认职位记忆或已在沟通按钮等直发风险并零点击阻断，无风险时沿用当前开聊模式并点击联系入口，仍不承诺绝对零消耗；预演同样绑定岗位并核对弹层实际选中职位。
   「联系Ta」只代表开聊入口，不是权益耗尽证明；若点后出现 VIP 推广层、未识别弹层或无确认弹层（`none`，`0.8.13+`），CLI 会停止并输出脱敏诊断，不自动切卡、不自动重试。
-  **命脉判断在打之前做完**，用命脉关键词 + `--degree/--exp-range/--status` 这些筛选参数把池子收窄，再逐个确认。
+  **命脉判断在打之前做完**，用命脉关键词 + `--degree/--exp-range/--status/--exclude-viewed/--exclude-colleague-exchange` 这些筛选参数把池子收窄，再逐个确认。
 - **结果核验按 [`references/channels.md`](references/channels.md#boss-开聊结果核验) 执行**。只有找到本次发送的会话或消息证据，且身份、岗位、时间对得上，才能记为「已打招呼」。CLI 提交回执、弹层关闭、`boss list` 暂未查到或总数增加，都不能单独证明成功或失败。
 - **未确认与失败也必须落台账并回报**：保持原业务状态，把时间、岗位、脱敏诊断和核验结果写进 `--note`。暂停该目标发送，可继续只读核验；不自动补发，也不改用 `send`、`action` 或切卡绕过。
 - **搜索结果要核对岗位**：传 `--job` 核对指定岗位，不传核对「不限职位」；输出头不对就重跑。打招呼前再核对 `目标：#N <姓名>` 与履历上下文。细节见 [`references/channels.md`](references/channels.md)。
