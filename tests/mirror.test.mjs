@@ -1,16 +1,9 @@
-/**
- * BrowserMirror 单测：只桩掉 _command，验证对外行为——坐标换算、输入参数、
- * 贴合/还原的 CDP 调用序列。不需要真浏览器。
- *
- *   node --test tests/
- */
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { BrowserMirror, normalizeSources, hiddenModeEnabled, readHeadless, streamMjpeg, readBusyLock, BUSY_DIR } from "../lib/index.js";
 
-/** 造一只不连 CDP 的 mirror，记录所有下发的命令。 */
 function stubMirror(viewport = { width: 1000, height: 800 }) {
   const mirror = new BrowserMirror({ name: "test", port: 1, match: /x/ });
   const calls = [];
@@ -125,9 +118,6 @@ test("新会话在无贴合需求时补发一次还原，且只发一次", async
 });
 
 test("screencast 帧广播给订阅者，但不拿 metadata 当视口", () => {
-  // metadata.deviceWidth/Height 说的是被抓取的画面尺寸，不是页面 CSS 视口。
-  // 页面缩放不等于 100% 时两者差一个 zoom 因子，而视口是坐标换算的分母——
-  // 让 metadata 写它，点击就会整体偏移。
   const { mirror } = stubMirror({ width: 1064, height: 1276 });
   const got = [];
   mirror.subscribe((buf) => got.push(buf));
@@ -160,9 +150,6 @@ test("贴合不把 window.screen 一起盖掉（不传 screenWidth/screenHeight�
 });
 
 test("贴合后回读真实视口，而不是假定等于覆盖尺寸", async () => {
-  // Chrome 的每源页面缩放叠在 setDeviceMetricsOverride 之上：实测 zhipin.com 存着
-  // 90% 缩放时，覆盖 958×1149 得到的 CSS 视口是 1064×1276。假定下去分母小 10%，
-  // 点击会落在光标左上方，离原点越远偏越多。
   const { mirror, calls } = stubMirror({ width: 0, height: 0 });
   mirror._command = (method, params) => {
     calls.push({ method, params });
@@ -175,7 +162,6 @@ test("贴合后回读真实视口，而不是假定等于覆盖尺寸", async ()
   await mirror._applyFit();
   assert.deepEqual(mirror.state.viewport, { width: 1064, height: 1276 });
 
-  // 分母用回读值，坐标才对得上：面板最右下角应映射到 1064×1276，而不是 958×1149。
   calls.length = 0;
   mirror.dispatchInput([{ kind: "mouse", type: "mousePressed", nx: 1, ny: 1, button: "left", buttons: 1 }]);
   const click = calls.find((c) => c.method === "Input.dispatchMouseEvent");
@@ -195,14 +181,6 @@ test("screencast 模式下视口依然会被回读纠正", async () => {
   assert.deepEqual(mirror.state.viewport, { width: 1064, height: 1276 });
 });
 
-/**
- * 造一只带「页面会响应覆盖」行为的 mirror：发 setDeviceMetricsOverride 后回读值就变成
- * `覆盖尺寸 / 0.9`（模拟 zhipin.com 那个 90% 页面缩放，见 #28）。
- *
- * - `clearOverride()` 模拟第三方把覆盖清掉：回读值跳回真实窗口尺寸。
- * - `honorOverride(false)` 模拟重发压根不生效（对面清得比我们发得快）。
- * - `reread()` 绕过 2s 节流，好在一个测试里连着回读多轮。
- */
 const WINDOW_VIEWPORT = { w: 1537, h: 894 };
 function fitDriftMirror() {
   const { mirror, calls } = stubMirror({ width: 0, height: 0 });
@@ -242,23 +220,18 @@ test("覆盖被第三方清掉后，fitted 不再说谎且下一轮会重发", a
   mirror.requestFit(958, 1149, 1);
   await mirror._applyFit();
   assert.equal(mirror.state.fitted, true);
-  // 基准是回读值（958/0.9），不是覆盖尺寸本身。
   assert.deepEqual(mirror._fitBaseline, { width: 1064, height: 1277 });
 
-  // 第二个 host 清掉了覆盖：页面回到真实窗口尺寸。
   clearOverride();
   await reread();
   assert.equal(mirror.state.fitted, false, "state.fitted 要跟着实际走，不能停在 true");
 
-  // 缓存已作废 → tick 里的 _applyFit 会真的再发一次覆盖。
   calls.length = 0;
   await mirror._applyFit();
   const resent = calls.filter((c) => c.method === "Emulation.setDeviceMetricsOverride");
   assert.equal(resent.length, 1);
   assert.equal(resent[0].params.width, 958);
   assert.equal(mirror.state.fitted, true);
-  // 计数要等下一轮验证过「覆盖真还在」才归零：重发当场归零的话，「每轮都被清」
-  // 这个正需要停手的场景会永远攒不到上限。
   assert.equal(mirror._fitDriftCount, 1);
   await reread();
   assert.equal(mirror._fitDriftCount, 0);
@@ -270,7 +243,6 @@ test("页面缩放让回读值合法地不等于覆盖尺寸，不算失真", as
   mirror.requestFit(958, 1149, 1);
   await mirror._applyFit();
 
-  // 回读 1064×1277 ≠ 覆盖 958×1149（90% 缩放），但和基准一致 —— 不该重发。
   calls.length = 0;
   await reread();
   await mirror._applyFit();
@@ -296,7 +268,6 @@ test("反复被抢就停手，不跟第三方对刷 setDeviceMetricsOverride", a
   mirror.requestFit(958, 1149, 1);
   await mirror._applyFit();
 
-  // 对面每轮都把覆盖清掉：失真 → 重发 → 又被清……
   for (let i = 0; i < 4; i++) {
     clearOverride();
     await reread();
@@ -321,7 +292,6 @@ test("重发压根不生效时也算失败，不把基准立在没贴合的尺�
   mirror.requestFit(958, 1149, 1);
   await mirror._applyFit();
 
-  // 覆盖从此发不动了（对面清得比我们发得快）。
   honorOverride(false);
   clearOverride();
   for (let i = 0; i < 4; i++) {
@@ -380,7 +350,6 @@ test("回读失败时不立基准，免得把 0×0 当基准无限重发", async
   await mirror._applyFit();
   assert.equal(mirror._fitBaseline, null);
 
-  // 基准为空时不做判定，也就不会误判失真。
   calls.length = 0;
   mirror._lastViewportAt = 0;
   await mirror._refreshViewport();
@@ -394,7 +363,7 @@ test("无头下截图兜底不退到 fromSurface:false（那是 headful-only，�
   mirror.state.headless = true;
   mirror._command = (method, params) => {
     calls.push({ method, params });
-    return Promise.resolve({ result: {} }); // 模拟 fromSurface:true 抓不到
+    return Promise.resolve({ result: {} });
   };
   await mirror._pollFrame();
   const shots = calls.filter((c) => c.method === "Page.captureScreenshot");
@@ -434,13 +403,10 @@ test("readHeadless 按 /json/version 的 UA 判模式", () => {
 test("共读变量是统一覆盖开关，不设时各源用自己的默认", () => {
   const saved = process.env.RECRUIT_BROWSER_HIDDEN;
   try {
-    // 不设：原样透传该源自己的默认。两个内置源现在都是 false（有头），见下方那条测试；
-    // 这里测的是 hiddenModeEnabled 本身的透传语义，所以两个方向都要覆盖。
     delete process.env.RECRUIT_BROWSER_HIDDEN;
     assert.equal(hiddenModeEnabled(false), false, "源默认有头时透传有头");
     assert.equal(hiddenModeEnabled(true), true, "源默认无头时透传无头");
 
-    // 显式设置就拉平两家，源默认不再起作用
     for (const v of ["true", "TRUE", "1", "yes", "y"]) {
       process.env.RECRUIT_BROWSER_HIDDEN = v;
       assert.equal(hiddenModeEnabled(false), true, v);
@@ -452,7 +418,6 @@ test("共读变量是统一覆盖开关，不设时各源用自己的默认", ()
       assert.equal(hiddenModeEnabled(true), false, v);
     }
 
-    // 无意义值不当覆盖，回落到源默认
     for (const v of ["maybe", ""]) {
       process.env.RECRUIT_BROWSER_HIDDEN = v;
       assert.equal(hiddenModeEnabled(false), false, v);
@@ -464,8 +429,6 @@ test("共读变量是统一覆盖开关，不设时各源用自己的默认", ()
   }
 });
 
-// 端口上已有实例会被直接复用：面板以无头拉起某个源，那个 CLI 的命令就会连上这只无头实例，
-// 等于绕过 CLI 自己的默认。所以这两个值必须跟着 boss-cli / liepin-cli 走，不能各行其是。
 test("两个内置源的默认模式与各自 CLI 对齐（2026-09-21 起都是有头）", () => {
   const sources = normalizeSources(undefined);
   const boss = sources.find((s) => s.name === "boss");
@@ -512,7 +475,6 @@ test("normalizeSources：未知源原样保留，不硬塞默认值", () => {
   assert.equal(custom[0].homeUrl, undefined);
 });
 
-/** 假的 req/res：write 永远返回 false（模拟对面不读），drain 永不触发。 */
 function stubHttp() {
   const handlers = { req: {}, res: {} };
   const written = [];
@@ -541,13 +503,11 @@ test("客户端不读时，僵尸 stream 超时被断开（否则占满同源连
     const afterFirst = written.length;
     assert.ok(afterFirst > 0, "第一帧应该写出去（此时还没 backedUp）");
 
-    // 已经 backedUp：还在阈值内的帧只丢掉，不断连接
     clock += 3000;
     mirror._publish(Buffer.from("frame-2"));
     assert.equal(written.length, afterFirst, "backedUp 期间不再写入");
     assert.equal(state.ended, false, "阈值内不该断开");
 
-    // 超过阈值：断掉，并退订（否则看门狗会一直以为有人在看，持续轮询截图）
     clock += 9000;
     mirror._publish(Buffer.from("frame-3"));
     assert.equal(state.ended, true, "写不动超过阈值应断开连接");
@@ -564,7 +524,7 @@ test("对面正常读取时，stream 不会被误断", () => {
 
   for (let i = 0; i < 5; i++) {
     mirror._publish(Buffer.from(`frame-${i}`));
-    handlers.res.drain?.();   // 客户端读完了，内核缓冲腾空
+    handlers.res.drain?.();
   }
   assert.equal(state.ended, false);
   assert.equal(mirror._subscribers.size, 1);
@@ -587,14 +547,12 @@ test("同一个源的新 stream 挤掉旧的（切源留下的僵尸不许占着
   streamMjpeg(mirror, a.req, a.res);
   assert.equal(mirror._subscribers.size, 1);
 
-  // 切走再切回来 = 同一个源上来了第二路
   const b = stubHttp();
   streamMjpeg(mirror, b.req, b.res);
   assert.equal(a.state.ended, true, "旧的那路必须被断开");
   assert.equal(b.state.ended, false, "新的那路要留着");
   assert.equal(mirror._subscribers.size, 1, "订阅者不许累积");
 
-  // 反复切十次也不该堆积
   for (let i = 0; i < 10; i++) streamMjpeg(mirror, stubHttp().req, stubHttp().res);
   assert.equal(mirror._subscribers.size, 1);
 });
@@ -604,8 +562,8 @@ test("旧 stream 自己先断开时，不会把后来者的通道误清掉", () 
   const a = stubHttp();
   streamMjpeg(mirror, a.req, a.res);
   const b = stubHttp();
-  streamMjpeg(mirror, b.req, b.res);   // a 已被挤掉
-  a.handlers.req.close();              // a 的 close 事件姗姗来迟
+  streamMjpeg(mirror, b.req, b.res);
+  a.handlers.req.close();
 
   const c = stubHttp();
   streamMjpeg(mirror, c.req, c.res);
@@ -635,7 +593,6 @@ test("CLI 占用锁：pid 还活着才算数，僵尸锁自动清掉", () => {
     assert.equal(live.command, "boss search");
     assert.ok(live.ageMs >= 3000);
 
-    // 几乎不可能存在的 pid：锁应被判为僵尸并删除
     writeFileSync(file, JSON.stringify({ pid: 0x7ffffffe, command: "boss greet", startedAt: Date.now() }));
     assert.equal(readBusyLock(name), null, "pid 已死时应视为空闲");
     assert.equal(existsSync(file), false, "僵尸锁应被删掉");
@@ -644,8 +601,16 @@ test("CLI 占用锁：pid 还活着才算数，僵尸锁自动清掉", () => {
     assert.equal(readBusyLock(name), null, "坏文件应视为空闲");
     assert.equal(existsSync(file), false, "坏文件应被删掉");
   } finally {
-    try { unlinkSync(file); } catch { /* 已删 */ }
+    rmSync(file, { force: true });
   }
+});
+
+test("占用锁不可读时不能报告空闲", t => {
+  const name = "__test_unreadable__";
+  const file = path.join(BUSY_DIR, `${name}.busy.json`);
+  mkdirSync(file, { recursive: true });
+  t.after(() => rmdirSync(file));
+  assert.throws(() => readBusyLock(name), { code: "EISDIR" });
 });
 
 test("导航到风控页就熔断，并说清停了什么", () => {
@@ -672,7 +637,6 @@ test("验证页/安全页的各种形态都算风控页，about:blank 不算", (
     mirror._checkRiskUrl(url);
     assert.notEqual(mirror.state.risk, null, url);
   }
-  // about:blank 是新标签正常初始态，算进来会把面板自己锁死。
   const { mirror: m2 } = stubMirror();
   m2._checkRiskUrl("about:blank");
   m2._checkRiskUrl("https://www.zhipin.com/web/geek/chat");
@@ -694,7 +658,7 @@ test("熔断期间看门狗不自愈重启浏览器", async () => {
   const { mirror } = stubMirror();
   mirror.setWatch(true);
   mirror._everConnected = true;
-  mirror._probe = () => Promise.resolve(null); // 浏览器不在跑
+  mirror._probe = () => Promise.resolve(null);
   let launched = 0;
   mirror.launch = () => { launched += 1; return Promise.resolve({ ok: true }); };
 
@@ -702,7 +666,6 @@ test("熔断期间看门狗不自愈重启浏览器", async () => {
   await mirror.tick();
   assert.equal(launched, 0, "被限期间每次拉起都是一次新访问，只会把恢复时间越推越远");
 
-  // 人工解除后才恢复自愈
   mirror.clearRisk();
   await mirror.tick();
   assert.equal(launched, 1);

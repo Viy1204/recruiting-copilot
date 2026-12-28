@@ -64,7 +64,7 @@ function tarHeader(relPosix, size, mode) {
   writeOctal(124, 12, size);
   writeOctal(136, 12, 0);
   header.fill(0x20, 148, 156);
-  header[156] = 0x30; // regular file '0'
+  header[156] = 0x30;
   header.write('ustar\0', 257, 6, 'ascii');
   header.write('00', 263, 2, 'ascii');
   if (prefix) header.write(prefix, 345, 155, 'utf8');
@@ -239,7 +239,6 @@ async function resolveSafeNewEvidenceDir(rawDir, { repoRoot = REPO_ROOT, sandbox
     throw new Error('EVIDENCE_INSIDE_SANDBOX: --evidence-dir must be outside the disposable sandbox');
   }
 
-  // Reject any pre-existing target (file, symlink, junction, or directory) to prevent overwriting old evidence
   try {
     await lstat(lexicalTarget);
     throw new Error('EVIDENCE_ALREADY_EXISTS: --evidence-dir already exists; pass a brand-new unique path to avoid overwriting prior evidence');
@@ -247,7 +246,6 @@ async function resolveSafeNewEvidenceDir(rawDir, { repoRoot = REPO_ROOT, sandbox
     if (err.code !== 'ENOENT') throw err;
   }
 
-  // Walk every existing ancestor segment from filesystem root down and reject symlinks/junctions
   const { deepestExisting, missingSegments } = await walkExistingNoSymlinkAncestors(lexicalTarget, {
     errorPrefix: 'EVIDENCE',
     stopOnMissing: true
@@ -273,7 +271,6 @@ async function createExclusiveEvidenceDir(rawDir, { repoRoot = REPO_ROOT, sandbo
   let cursor = plan.deepestExisting;
   for (const seg of plan.missingSegments) {
     cursor = path.join(cursor, seg);
-    // Use recursive: false so each newly created segment (and especially the final leaf) fails with EEXIST on race
     await mkdir(cursor, { recursive: false });
   }
   return cursor;
@@ -300,7 +297,6 @@ function buildIsolatedEnv(sandboxRoot) {
   const cacheDir = path.join(envRoot, 'cache');
   const appData = path.join(envRoot, 'appdata');
   const localAppData = path.join(envRoot, 'localappdata');
-  // Strict allowlist of non-secret runtime vars instead of forwarding arbitrary host env
   const allowKeys = ['PATH', 'Path', 'PATHEXT', 'COMSPEC', 'ComSpec', 'SystemRoot', 'SYSTEMROOT', 'WINDIR', 'windir', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OS', 'LANG', 'LC_ALL', 'TERM'];
   const env = {};
   for (const k of allowKeys) {
@@ -385,7 +381,6 @@ export async function runIsolatedNodeCheck(root = REPO_ROOT, { evidenceDir = nul
     const { env, homeDir, dirs } = buildIsolatedEnv(sandbox);
     for (const dir of dirs) await mkdir(dir, { recursive: true });
 
-    // Pre-flight fake HOME sentinel verification before running any test
     const probeHome = runCmd(process.execPath, ['-e', 'console.log(require("node:os").homedir())'], { cwd: root, env, timeout: 10000 });
     const observedFakeHome = probeHome.stdout.trim();
     const fakeHomeIsolated = probeHome.status === 0
@@ -513,8 +508,8 @@ export async function runDoctor(root = REPO_ROOT) {
     try {
       await lstat(path.join(root, entry));
       dirtyRoot.push(entry);
-    } catch {
-      // clean
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
     }
   }
   add('template-root-clean', dirtyRoot.length === 0, { forbiddenPresent: dirtyRoot });
@@ -928,7 +923,6 @@ async function runSuite(flags) {
   const expected = Object.values(plan);
   const startedAt = new Date().toISOString();
 
-  // Validate caller-supplied paths BEFORE creating any sandbox or evidence directory
   let evidenceDir = null;
   let evidenceCreatedByUs = false;
   if (flags['evidence-dir']) {
@@ -972,12 +966,10 @@ async function runSuite(flags) {
     const workspaceScript = path.join(REPO_ROOT, 'skills', 'recruit-board', 'scripts', 'workspace.mjs');
     const roleContextScript = path.join(REPO_ROOT, 'skills', 'recruit-board', 'scripts', 'role-context.mjs');
     const runNode = (args) => runCmd(process.execPath, args, { cwd: REPO_ROOT, env });
-    // 1. Doctor
     const doctor = await runDoctor(REPO_ROOT);
     summaryMeta = { repoHead: doctor.repoHead, branch: doctor.branch };
     await recordStep(plan.doctor, doctor.ok ? 'pass' : 'fail', doctor, JSON.stringify(doctor, null, 2));
 
-    // 2. Host parity (3 sets relative-path files & drift detection)
     const parity = await checkHostParity(REPO_ROOT);
     await recordStep(
       plan.hostParity,
@@ -986,7 +978,6 @@ async function runSuite(flags) {
       JSON.stringify(parity, null, 2)
     );
 
-    // 3. Synthetic workspace positive journey: ledger CLI + role-context + workspace validate
     const ws = path.join(sandbox, 'ws-ledger');
     const initialCsv = await seedSyntheticWorkspace(ws);
     const csvPath = path.join(ws, '02-sourcing', 'dedup-ledger.csv');
@@ -1060,8 +1051,6 @@ async function runSuite(flags) {
       JSON.stringify({ statusesExit: statusesRes.status, dryRunExit: dryRunRes.status, insertExit: insertRes.status, lookupExit: lookupRes.status, aliasUpdateExit: aliasUpdateRes.status, roleCtxExit: roleCtxRes.status }, null, 2)
     );
 
-    // 4. Fault-injection negatives & recovery (all inside disposable sandbox)
-    // 4a. Invalid free-text status
     const beforeInvalid = await readFile(csvPath, 'utf8');
     const badStatusRes = runNode([ledgerScript, 'upsert', '--workspace', ws, '--role-id', 'ENG-BE', '--name', '合成丙', '--status', '已排除-学历不符']);
     const badStatusErr = parseJsonSafe(badStatusRes.stderr);
@@ -1073,7 +1062,6 @@ async function runSuite(flags) {
       csvUnchanged: beforeInvalid === afterInvalid
     }, badStatusRes.stderr);
 
-    // 4b. Terminal status protection & explicit --force-update recovery
     const termBlockRes = runNode([ledgerScript, 'upsert', '--workspace', ws, '--role-id', 'ENG-BE', '--name', '合成乙', '--status', '已回复']);
     const termBlockErr = parseJsonSafe(termBlockRes.stderr);
     const termForceRes = runNode([ledgerScript, 'upsert', '--workspace', ws, '--role-id', 'ENG-BE', '--name', '合成乙', '--status', '已回复', '--force-update', '--note', '合成恢复测试']);
@@ -1084,7 +1072,6 @@ async function runSuite(flags) {
       forceRecoveryExitCode: termForceRes.status
     }, `BLOCKED(${termBlockRes.status}): ${termBlockRes.stderr}\nFORCE(${termForceRes.status}): ${termForceRes.stdout}`);
 
-    // 4c. Duplicate rows conflict & recovery
     const dupCsvBackup = await readFile(csvPath, 'utf8');
     const dupRows = parseCSV(dupCsvBackup);
     dupRows.push(['99', '合成重复', '合成后端岗', '3年', 'B', '待初筛', '20261201synth', '', 'dup1']);
@@ -1101,7 +1088,6 @@ async function runSuite(flags) {
       recoveryExitCode: dupRecoverRes.status
     }, `DUP(${dupRes.status}): ${dupRes.stderr}\nRECOVER(${dupRecoverRes.status}): ${dupRecoverRes.stdout}`);
 
-    // 4d. Real in-repo ledger lock contention via withWorkspaceLock + conflict preservation & recovery
     const csvBeforeLock = await readFile(csvPath, 'utf8');
     const lockRes = await withWorkspaceLock(ws, WORKSPACE_LOCK_FILES.ledger, async () => {
       const contended = runNode([ledgerScript, 'upsert', '--workspace', ws, '--role-id', 'ENG-BE', '--name', '合成丙', '--status', '已打招呼', '--note', '并发锁测试']);
@@ -1122,7 +1108,6 @@ async function runSuite(flags) {
       recoveryExitCode: unlockedRes.status
     }, `LOCKED(${lockRes.status}): ${lockRes.stderr}\nRECOVER(${unlockedRes.status}): ${unlockedRes.stdout}`);
 
-    // 4e. Budget limits warning & recovery
     await writeFile(path.join(ws, 'CONTEXT.md'), makeSyntheticContext({ extraLines: 40 }), 'utf8');
     await writeFile(path.join(ws, '01-jd', '_internal', 'eng-be.md'), makeSyntheticInternal({ extraLines: 40 }), 'utf8');
     const overBudgetRes = runNode([workspaceScript, 'validate', '--workspace', ws, '--max-context-kb', '1', '--max-internal-kb', '1', '--max-context-lines', '10']);
@@ -1144,7 +1129,6 @@ async function runSuite(flags) {
       recoveryBudgetWarnings: okBudgetWarnCodes
     }, overBudgetRes.stdout);
 
-    // 4f. Dangling pointer in synthetic CONTEXT.md & recovery
     await writeFile(path.join(ws, 'CONTEXT.md'), makeSyntheticContext({ jdPath: '01-jd/missing-jd.md' }), 'utf8');
     const danglingRes = runNode([workspaceScript, 'validate', '--workspace', ws]);
     const danglingJson = parseJsonSafe(danglingRes.stdout);
@@ -1162,7 +1146,6 @@ async function runSuite(flags) {
       recoveryExitCode: cleanValidateRes.status
     }, danglingRes.stdout);
 
-    // 4g. Three-host relative-path drift injection & recovery
     const parityCopy = path.join(sandbox, 'parity-copy');
     await mkdir(path.join(parityCopy, 'skills', 'ask-viy'), { recursive: true });
     await mkdir(path.join(parityCopy, 'commands'), { recursive: true });
@@ -1185,7 +1168,6 @@ async function runSuite(flags) {
       recoveryOk: driftGood.ok
     }, JSON.stringify({ driftBad, driftGood }, null, 2));
 
-    // 4h. Formal coverage SHA-256 drift injection & recovery
     const guardrailCopy = path.join(sandbox, 'guardrail-copy');
     const trackedRel = 'skills/recruit-board/synthetic.mjs';
     const trackedFile = path.join(guardrailCopy, trackedRel);
@@ -1216,7 +1198,6 @@ async function runSuite(flags) {
       recoveryOk: cleanGuard.ok
     }, JSON.stringify({ driftGuard, cleanGuard }, null, 2));
 
-    // 4i. External cycle_guard AST contract verifier negatives (syntax, comment-only, docstring-only, placeholder) & valid AST shape
     const cgSampleDir = path.join(sandbox, 'cg-contract-test');
     const cgSampleFile = path.join(cgSampleDir, 'cycle_guard.py');
     await mkdir(cgSampleDir, { recursive: true });
@@ -1267,7 +1248,6 @@ async function runSuite(flags) {
       JSON.stringify({ cgBadSyntax, cgPlaceholder, cgCommentOnly, cgDocstringOnly, cgValidShape }, null, 2)
     );
 
-    // 4j. WSL shell outcome evaluator strictness unit checks (early exit 0, missing PASS, wslCleaned null/false)
     const validStdout = 'WSL_WORKDIR=/tmp/x\nINSTALL_TEST_EXIT=0\nPASS: install-dependencies\nREGISTER_TEST_EXIT=0\nPASS: register-workspace-skills\nWSL_SHELL_PASS=1\n';
     const evalGood = evaluateWslShellOutcome({ exitCode: 0, stdout: validStdout, wslWorkDir: '/tmp/x', wslCleaned: true });
     const evalEarlyExit = evaluateWslShellOutcome({
@@ -1304,7 +1284,6 @@ async function runSuite(flags) {
       }
     );
 
-    // 5. Optional external cycle_guard contract check (never OneDrive, never fake budget pass)
     if (flags['cycle-guard-fixture']) {
       const contractResult = await verifyCycleGuardContract(flags['cycle-guard-fixture'], { sandboxDir: sandbox });
       await recordStep(
@@ -1321,7 +1300,6 @@ async function runSuite(flags) {
       });
     }
 
-    // 6. Optional WSL Linux ext4 shell tests (current working-tree allowlist + uncommitted-fault detection proof)
     if (flags['with-wsl']) {
       const wslRes = await runWslShell(REPO_ROOT, { evidenceDir });
       await recordStep(plan.shell, wslRes.ok ? 'pass' : 'fail', wslRes);

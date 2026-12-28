@@ -1,4 +1,3 @@
-// src/foundation/platform/layers.ts
 import { dev, emit } from "../kernel/dev-stub.js";
 import { isComposing, on } from "../kernel/events.js";
 import { composedContains, composedHops } from "./platform.js";

@@ -1,4 +1,3 @@
-// src/foundation/drag-and-drop/draft-move.ts
 import { keepFocus } from "../focus/keep-focus.js";
 import { focusables } from "../focus/tabbable.js";
 import { deriveState } from "../kernel/derive.js";

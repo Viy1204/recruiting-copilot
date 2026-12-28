@@ -1,4 +1,3 @@
-// src/foundation/kernel/modality.ts
 import { trusted } from "./trusted.js";
 var modality = "pointer";
 var installed = false;

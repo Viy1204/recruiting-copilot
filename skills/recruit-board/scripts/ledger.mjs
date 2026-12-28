@@ -389,8 +389,13 @@ export async function upsertCandidate({
       }
       let maxSeq = 0;
       for (const row of ledger.rows) {
-        const parsedSeq = Number.parseInt(row[0].trim(), 10);
+        const value = row[0].trim();
+        if (!/^\d+$/.test(value)) continue;
+        const parsedSeq = Number(value);
         if (Number.isSafeInteger(parsedSeq) && parsedSeq > maxSeq) maxSeq = parsedSeq;
+      }
+      if (maxSeq === Number.MAX_SAFE_INTEGER) {
+        throw ledgerError('LEDGER_SEQUENCE_EXHAUSTED', '台账序号已达到安全整数上限，无法自动分配新序号', 409);
       }
       const seq = String(maxSeq + 1);
       nextRow = [

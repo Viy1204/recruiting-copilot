@@ -16,8 +16,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 22 是最早把 --test 位置参数当 glob 解析的 LTS（20 按路径解析，
-        # "tests/*.test.mjs" 会找不到文件）；24 对齐开发机
         node: ['22', '24']
     steps:
       - uses: actions/checkout@v4
@@ -37,6 +35,5 @@ jobs:
       - run: npm ci
       - run: npm run check -- --skip-shell
         env:
-          # Avoid Windows 8.3 short-path %TEMP% (RUNNER~1 vs runneradmin) mismatching fs.realpath().
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}

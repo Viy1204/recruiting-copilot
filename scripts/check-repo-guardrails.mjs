@@ -6,9 +6,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const defaultRepoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-// Existing scripts frozen prior to workspace-io.mjs (most are SHA-256 locked by verification/formal).
-// Any new script under skills/recruit-board/scripts/ or already-migrated script (ledger.mjs,
-// role-context.mjs, workspace.mjs) MUST use ./workspace-io.mjs instead of raw fs/TextDecoder IO.
 const LEGACY_IO_SCRIPTS = new Set([
   'workspace-io.mjs',
   'actions.mjs',
@@ -408,6 +405,9 @@ function checkSkillDocs(root, violations) {
         });
         if (quota || unsafe) report('search-safety-contract', file, 'Respect Liepin limits. Bind indexed search to snapshot and greeting to job.', i + 1);
       }
+      if (file.endsWith('recruit-daily/SKILL.md') && /CONTEXT.*沉淀.*渠道无效/.test(text)) {
+        report('channel-history-destination', file, 'Consult the role card and sourcing log for channel history.');
+      }
       if (file.endsWith('recruit-daily/references/channels.md')
         && (!['冷日志', '热卡', '明确授权'].every(word => text.includes(word)) || /岗位表(?:的)?备注|沉淀在.{0,6}已对齐决策/.test(text))) {
         report('channel-history-destination', file, 'Use cold logs and role cards. Change active standards only with explicit authorization.');
@@ -532,7 +532,6 @@ function checkFormalCoverageSha256(root, violations) {
 }
 
 /**
- * Runs all deterministic repo guardrail checks against `root`.
  * @param {string} [root]
  * @param {{ today?: string }} [options]
  */

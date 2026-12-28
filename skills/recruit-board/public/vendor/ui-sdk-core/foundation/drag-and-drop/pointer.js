@@ -1,4 +1,3 @@
-// src/foundation/drag-and-drop/pointer.ts
 import { on } from "../kernel/events.js";
 function bindDrag(el, down, options) {
   followed.add(down);
@@ -145,10 +144,6 @@ function createDragSession(onDestroy) {
   let running;
   onDestroy?.(() => running?.cancel());
   const session = {
-    /**
-     * Whether a press can start a drag now. Check it first, before the
-     * component's own guards: ending a stale drag can change what they read.
-     */
     accepts(event) {
       if (event.button !== 0 || isSecondary(event) || event.defaultPrevented) {
         return false;
@@ -158,7 +153,6 @@ function createDragSession(onDestroy) {
       }
       return !running;
     },
-    /** Follows the press, like `bindDrag`, as this component's one drag. */
     start(el, down, options) {
       const finish = () => {
         if (running === drag) {
@@ -168,7 +162,6 @@ function createDragSession(onDestroy) {
       const onStart = options.onStart;
       const stop = bindDrag(el, down, {
         ...options,
-        // A drag that can't start leaves the way clear for the next press.
         onStart: onStart && ((event) => {
           const started = onStart(event);
           if (started === false) {
@@ -191,12 +184,6 @@ function createDragSession(onDestroy) {
       };
       running = drag;
     },
-    /**
-     * Waits for the press to move until `pick` decides: `undefined` to keep
-     * waiting, `false` to let it go, like a scroll, or `true` to follow it from
-     * that move, like `start`. The pointer isn't captured while it waits, so
-     * a press that lifts first stays a click, and `onTap` hears it.
-     */
     startOnMove(el, down, {
       pick,
       onTap,
@@ -246,7 +233,6 @@ function createDragSession(onDestroy) {
       const waiting = { down, cancel: stopWaiting };
       running = waiting;
     },
-    /** Ends the running drag, if any, as canceled. */
     cancel: () => running?.cancel()
   };
   return session;

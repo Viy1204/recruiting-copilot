@@ -1,4 +1,3 @@
-// src/foundation/kernel/selects.ts
 import { view } from "./part.js";
 import { join, subscribeSkipping } from "./store.js";
 var isReader = (values) => typeof values === "object" && values !== null && !Array.isArray(values);
@@ -43,10 +42,6 @@ function selects(reads) {
     );
   };
   return {
-    /**
-     * The values a part reads each key it lists by, an empty list for a key it
-     * never reads. A key it doesn't list, it reads whole.
-     */
     reading(part, props) {
       const partView = view(part, props);
       return new Map(
@@ -55,16 +50,10 @@ function selects(reads) {
         )
       );
     },
-    /** The values a part selects on, which it subscribes again for when they change. */
     selection(part, props) {
       const values = selected(part, props);
       return values.length ? JSON.stringify(values) : "";
     },
-    /**
-     * Runs `listener` when a change can affect the part: a key it selects on
-     * took or left one of its values, or any other key changed. Every part of
-     * the slot skips the listed keys as one group.
-     */
     subscribe(part, listener, props) {
       const cleanups = [subscribeSkipping(part.store, reads, listener)];
       for (const [key, values] of selected(part, props)) {

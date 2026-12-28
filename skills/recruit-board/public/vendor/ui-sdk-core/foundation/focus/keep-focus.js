@@ -1,4 +1,3 @@
-// src/foundation/focus/keep-focus.ts
 var lost = (active, el) => active === el.ownerDocument.body || !active.isConnected || active.matches(":disabled") || active.closest("[inert]") !== null || active.contains(el);
 function keepFocus(element) {
   const restore = () => {

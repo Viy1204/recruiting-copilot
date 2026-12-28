@@ -1,12 +1,6 @@
 ---------------------------- MODULE Decisions ----------------------------
 EXTENDS Naturals, Sequences, FiniteSets
 
-\* 来源：skills/recruit-board/decisions-domain.mjs applyDecision:120-129、203；
-\* scripts/decisions.mjs applyDecisionCommand:66-99、readDecision:41。
-\* 起点是公开 register 已成功后的 revision 1；省略注册历史项。
-\* 两位客户端各有一个 evidence 请求；拒绝后可重读，成功后可重放。
-\* 一次 applyDecision 纯域转换是一步。正常存储入口持有单事项锁；
-\* 不将来源 run、事项 JSON、known 标记等跨文件写视为全局原子操作。
 Clients == {"A", "B"}
 VARIABLES revision, history, current, snapshot
 vars == <<revision, history, current, snapshot>>
@@ -38,7 +32,6 @@ RejectStale ==
   /\ \E client \in Clients \ Accepted : snapshot[client] # revision
   /\ UNCHANGED vars
 
-\* requestId 的回执查询先于 expectedRevision 检查，旧请求返回当前记录。
 ReplayRequest == /\ Accepted # {} /\ UNCHANGED vars
 RejectRequestConflict == /\ Accepted # {} /\ UNCHANGED vars
 Done == /\ Len(history) = 2 /\ UNCHANGED vars
@@ -52,8 +45,6 @@ TypeOK ==
   /\ current \in Clients \cup {"initial"}
   /\ snapshot \in [Clients -> 1..3]
 
-\* base 是观察量：记录此次转换前的真实版本，不是客户端自报值。
-\* current 投影最后一条新增依据，历史中的注册项不计入此界限。
 DecisionWritesAreProtected ==
   /\ revision = 1 + Len(history)
   /\ Cardinality(Accepted) = Len(history)

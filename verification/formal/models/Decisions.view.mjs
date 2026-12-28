@@ -1,6 +1,4 @@
 export const title = '事项依据不被旧版本覆盖 同一请求只登记一次';
-// 合并客户端身份、读取版本与拒绝/重放回执；它们不改变用户已登记的依据。
-// 读当前版本及无变化的拒绝/重放落在同一标签内，不单画箭头。
 export function state(v) {
   const entries = Object.values(v.history);
   if (new Set(entries.map(entry => entry.request)).size !== entries.length) return '同一请求被重复登记';

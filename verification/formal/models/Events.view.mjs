@@ -1,7 +1,4 @@
 export const title = '约面任务收尾前 须回读到关联本轮的候选人档案事件';
-// 合并缺失、未关联、关联别轮、坏记录与不可读原因；均不能通过收尾检查。
-// 只有 ready 展示档案是否补齐；回读后的档案变化不改写已读快照。
-// 不隐藏动作；标签相同的内部变化由 statechart 自动折叠。
 export function state(v) {
   if (v.phase === 'ready') return v.archive === 'linked' ? '档案事件已关联本轮，等待回读' : '步骤已收尾，档案事件待补齐';
   if (v.phase === 'observed') return v.observed === 'linked' ? '已读到本轮候选人的合格档案事件' : '回读未找到合格的档案事件';

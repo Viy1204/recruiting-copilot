@@ -1,4 +1,3 @@
-// src/foundation/kernel/dev-stub.ts
 var dev = false;
 function emit(_event) {
 }

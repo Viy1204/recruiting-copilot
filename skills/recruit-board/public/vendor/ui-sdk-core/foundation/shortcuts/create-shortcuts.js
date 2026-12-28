@@ -1,4 +1,3 @@
-// src/foundation/shortcuts/create-shortcuts.ts
 import { dev, warn } from "../kernel/dev-stub.js";
 import {
   activeLayers,
@@ -84,11 +83,6 @@ function createShortcuts() {
     off = on(document, "keydown", onKeydown);
   }
   return {
-    /**
-     * Registers a shortcut, like `register("mod+k", openSearch)`. Keys are
-     * `+`-separated: `mod` is Command on Apple platforms and Control elsewhere.
-     * Returns a function that unregisters it.
-     */
     register(keys, handler, options = {}) {
       const key = typeof keys === "string" ? normalize(keys) : void 0;
       const clash = dev && key !== void 0 && !options.when && entries.some(
@@ -113,7 +107,6 @@ function createShortcuts() {
         }
       };
     },
-    /** The shortcuts that would run now, oldest first, formatted for this platform. For a help screen. */
     list() {
       const blocking = isBrowser ? topBlocking() : void 0;
       const apple = isApple();
@@ -127,7 +120,6 @@ function createShortcuts() {
         scope: entry.options.scope
       }));
     },
-    /** Turns a named scope on or off. Shortcuts registered with that `scope` run only while it's on. */
     setScope(name, active) {
       if (active) {
         scopes.add(name);
@@ -135,9 +127,7 @@ function createShortcuts() {
         scopes.delete(name);
       }
     },
-    /** Whether a named scope is on. */
     isScopeActive: (name) => scopes.has(name),
-    /** Unregisters every shortcut and stops listening. */
     destroy() {
       entries.length = 0;
       scopes.clear();

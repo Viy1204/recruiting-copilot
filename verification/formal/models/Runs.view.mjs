@@ -6,8 +6,6 @@ const labels = {
   failed: '本轮失败，记录已冻结',
   cancelled: '本轮取消，记录已冻结',
 };
-// 投影掉两项步骤的具体组合；相同状态内的步骤推进不另画箭头。
-// sealed 只观察终态是否变化；不隐藏违反主要性质的状态。
 export function state(v) {
   if (v.sealed.ended && (v.sealed.status !== v.status || JSON.stringify(v.sealed.steps) !== JSON.stringify(v.steps))) return '已经结束的轮次又被改写';
   if (v.status === 'completed' && [v.steps[1], v.steps[2]].some(value => !['completed', 'skipped'].includes(value))) return '仍有步骤未收尾，却已报告完成';

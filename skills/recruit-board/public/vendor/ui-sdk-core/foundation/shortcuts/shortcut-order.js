@@ -1,4 +1,3 @@
-// src/foundation/shortcuts/shortcut-order.ts
 function shortcutOrder(layer, find, persistent = () => false, inPopup = () => false) {
   if (!layer) {
     return 0;

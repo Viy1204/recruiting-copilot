@@ -1,4 +1,3 @@
-// src/foundation/kernel/derive.ts
 var derivations = /* @__PURE__ */ new WeakMap();
 function register(store, derivation) {
   let list = derivations.get(store);

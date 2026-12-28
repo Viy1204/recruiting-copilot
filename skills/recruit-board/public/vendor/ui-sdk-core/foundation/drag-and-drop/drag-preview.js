@@ -1,4 +1,3 @@
-// src/foundation/drag-and-drop/drag-preview.ts
 var sides = ["top", "right", "bottom", "left"];
 var kept = [
   "color",
@@ -66,13 +65,10 @@ function bindDragPreview(el, from) {
     }
   }
   return {
-    /** The copy, for styles a drag sets as it goes. */
     el: copy,
-    /** Moves the copy as far as the pointer moved from where the drag started. */
     move(x, y) {
       copy.style.translate = `${x - from.x}px ${y - from.y}px`;
     },
-    /** Takes the copy out of the page. */
     remove() {
       copy.remove();
     }

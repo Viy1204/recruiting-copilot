@@ -63,8 +63,26 @@ function pidAlive(pid) {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return error?.code === 'EPERM';
+    if (error.code === 'ESRCH') return false;
+    if (error.code === 'EPERM') return true;
+    throw error;
   }
+}
+
+async function stopServer(pid) {
+  if (!pidAlive(pid)) return false;
+  try {
+    process.kill(pid);
+  } catch (error) {
+    if (error.code === 'ESRCH') return false;
+    throw error;
+  }
+  const deadline = Date.now() + 3000;
+  while (pidAlive(pid)) {
+    if (Date.now() >= deadline) throw new Error(`server did not stop (pid ${pid})`);
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  return true;
 }
 
 async function runSeed(workspace) {
@@ -209,12 +227,11 @@ async function runLaunch(workspace, stateFile, requestedPort) {
         break;
       }
     } catch {
-      // retry until ready
     }
     await new Promise((r) => setTimeout(r, 150));
   }
   if (!health) {
-    try { process.kill(child.pid); } catch { /* ignore */ }
+    await stopServer(child.pid);
     throw new Error(`server did not become healthy on port ${port} within 10s`);
   }
 
@@ -283,7 +300,7 @@ async function runHttp(stateFile, reqPath, method = 'GET', bodyText = null, useC
   const res = await fetch(target, init);
   const text = await res.text();
   let parsed = null;
-  try { parsed = JSON.parse(text); } catch { /* plain text */ }
+  try { parsed = JSON.parse(text); } catch { }
   const result = {
     status: res.status,
     ok: res.ok,
@@ -316,17 +333,7 @@ async function runCli(workspace, scriptName, args) {
 
 async function runCleanup(stateFile, removeWorkspace) {
   const state = await readState(stateFile);
-  let stopped = false;
-  if (pidAlive(state.pid)) {
-    try {
-      process.kill(state.pid);
-      stopped = true;
-    } catch { /* ignore */ }
-    const deadline = Date.now() + 3000;
-    while (Date.now() < deadline && pidAlive(state.pid)) {
-      await new Promise((r) => setTimeout(r, 100));
-    }
-  }
+  const stopped = await stopServer(state.pid);
   await fs.rm(stateFile, { force: true });
   await fs.rm(state.logFile, { force: true });
   let workspaceRemoved = false;

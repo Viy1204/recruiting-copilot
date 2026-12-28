@@ -1,4 +1,3 @@
-// src/foundation/kernel/draft.ts
 function settleDraft(store, value, before, clear) {
   if (value() !== before) {
     return clear();

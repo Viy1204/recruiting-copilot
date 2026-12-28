@@ -1,4 +1,3 @@
-// src/foundation/drag-and-drop/reorder.ts
 import { moveIndex, stepFor } from "../focus/collection.js";
 import { announce } from "../platform/announce.js";
 import { createAutoScroll } from "./auto-scroll.js";
@@ -290,30 +289,19 @@ function createReorder(context, options) {
     });
   }
   const reorder = {
-    /** Joins a bound part to the list. Call it from the item slot's `bind` and return its cleanup. */
     bind(el, part) {
       return items.add({ key: part.key, el, props: part.props });
     },
-    /** The order to render: the draft's while an item moves, else the value. Pure, so `state` and `attrs` can call it. */
     order(state) {
       return state[options.draft]?.order ?? state[options.key];
     },
-    /** Whether an item is picked up, by itself or with its group. */
     moving(state, key) {
       return !!state[options.draft]?.keys.includes(key);
     },
-    /** Whether a pointer is dragging the item, by itself or with its group. */
     dragging(state, key) {
       const current = state[options.draft];
       return !!current?.pointer && current.keys.includes(key);
     },
-    /**
-     * Handles a key pressed on an item and returns whether it did. Space or
-     * Enter picks the item up; while it's up, arrows, Home and End move it,
-     * Space or Enter drops it, Escape puts it back and Tab puts it back and
-     * moves on. Every other key is swallowed while an item is up, so pass
-     * keys on only when this returns `false`.
-     */
     keydown(event, key) {
       const current = draft();
       if (event.defaultPrevented || current?.pointer) {
@@ -351,17 +339,11 @@ function createReorder(context, options) {
       }
       return true;
     },
-    /** Starts a pointer drag of an item once the pointer moves a few pixels, so a click stays a click. */
     pointerdown,
-    /** Picks an item up, as Space does. Returns whether it did. */
     grab: (key) => grab(key, false),
-    /** Moves the picked-up item to `index` in the draft, counting from 0. */
     moveTo,
-    /** Drops the picked-up item where it is, committing the draft. */
     drop: (event) => drop("move-key", event),
-    /** Puts the picked-up item back where it was. */
     cancel: () => cancel(),
-    /** Moves an item to `index` at once, like a "Move to top" menu item. Returns whether it went through. */
     move(key, index) {
       const order = value();
       if (!order.includes(key)) {

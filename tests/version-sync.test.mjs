@@ -1,18 +1,3 @@
-/**
- * 版本号一致性：`package.json` 与 `.claude-plugin/plugin.json` 必须同号。
- *
- *   node --test tests/
- *
- * 为什么要守这条：Claude Code 按 **plugin.json 的 version** 识别已装插件，连缓存目录
- * 都用它命名（`~/.claude/plugins/cache/<market>/<plugin>/<version>/`，见
- * `installed_plugins.json`）。plugin.json 不动，用户那边的版本号就永远不变，
- * **收不到更新提示**——哪怕仓库已经发了好几版。
- *
- * 实际踩过：plugin.json 停在 0.4.2 跨过了 v0.6.0 / v0.6.1 / v0.6.2 三次发版，
- * 期间装机用户一直停在老版本。2026-09-21 补齐并加了本测试。
- *
- * 发版时两个文件一起改，别只 `npm version`。
- */
 import { checkHostParity } from "../scripts/check-skill-parity.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";

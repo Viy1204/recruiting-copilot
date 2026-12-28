@@ -1,12 +1,8 @@
 ------------------------------- MODULE Roles -------------------------------
 EXTENDS Naturals, FiniteSets
 
-\* roles.mjs:151 的 setRoleAlias 与 :213 的 setRoleStatus 共用 context.lock。
-\* 每次选择一个文件；CONTEXT 与别名配置的版本彼此独立。
-\* 不臆造岗位业务转移图，状态只是允许写入的普通值。
 Writers == {1, 2}
 Kinds == {"alias", "status"}
-\* 状态符号对应源码五个可写值，不表示顺序。
 InitialValues == [alias |-> "officialA", status |-> "active"]
 Proposal(kind, writer) == IF kind = "alias"
                          THEN IF writer = 1 THEN "officialB" ELSE "unmapped"
@@ -23,14 +19,12 @@ Init ==
   /\ committed = {}
   /\ outcome = [writer \in Writers |-> "pending"]
 
-\* 共用互斥点为 :158、:219 的排他锁文件创建。
 Acquire(writer) ==
   /\ pc[writer] = "waiting" /\ owner = 0
   /\ owner' = writer
   /\ pc' = [pc EXCEPT ![writer] = "check"]
   /\ UNCHANGED <<kind, revisions, values, committed, outcome>>
 
-\* 两个请求版本均为 0；别名 :168、岗位表 :227 拒绝旧读取。
 FirstVersionCheck(writer) ==
   /\ owner = writer /\ pc[writer] = "check"
   /\ pc' = [pc EXCEPT ![writer] = IF revisions[kind] = 0 THEN "recheck" ELSE "release"]
@@ -38,9 +32,6 @@ FirstVersionCheck(writer) ==
                 ELSE [outcome EXCEPT ![writer] = "conflict"]
   /\ UNCHANGED <<kind, owner, revisions, values, committed>>
 
-\* 备份和临时输出准备是内部步骤，不是提交。
-\* 别名 :199-202 也核对 CONTEXT；本界限内另一文件保持稳定。
-\* 最后检查 :202、:240 与异步 rename 分开。
 FinalVersionCheck(writer) ==
   /\ owner = writer /\ pc[writer] = "recheck"
   /\ pc' = [pc EXCEPT ![writer] = IF revisions[kind] = 0 THEN "rename" ELSE "release"]
@@ -48,7 +39,6 @@ FinalVersionCheck(writer) ==
                 ELSE [outcome EXCEPT ![writer] = "conflict"]
   /\ UNCHANGED <<kind, owner, revisions, values, committed>>
 
-\* 单次 rename 为提交点：别名 :203、岗位表 :241。
 RenameConfiguration(writer) ==
   /\ owner = writer /\ pc[writer] = "rename"
   /\ revisions' = [revisions EXCEPT ![kind] = @ + 1]
@@ -100,7 +90,6 @@ TypeOK ==
   /\ committed \subseteq Writers
   /\ outcome \in [Writers -> {"pending", "saved", "conflict", "locked"}]
 
-\* 同版请求最多一个保存成功，另一文件不被覆盖。
 NoNewValueOverwrite ==
   /\ Cardinality(committed) <= 1
   /\ revisions[kind] = Cardinality(committed)

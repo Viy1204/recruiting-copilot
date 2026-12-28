@@ -1,4 +1,3 @@
-// src/foundation/focus/collection.ts
 var orientationOf = (value, fallback) => value === "horizontal" || value === "vertical" ? value : fallback;
 function stepFor(key, orientation, rtl) {
   if (orientation === "both") {

@@ -1,4 +1,3 @@
-// src/foundation/platform/announce.ts
 var regions = /* @__PURE__ */ new WeakMap();
 var announcer;
 var pending = {};

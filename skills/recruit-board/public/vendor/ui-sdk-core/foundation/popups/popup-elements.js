@@ -1,4 +1,3 @@
-// src/foundation/popups/popup-elements.ts
 var registry = () => globalThis[/* @__PURE__ */ Symbol.for("ui-sdk.popup-elements@1")] ??= /* @__PURE__ */ new WeakMap();
 function registerPopupElement(el) {
   const elements = registry();

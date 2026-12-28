@@ -1,9 +1,6 @@
 ----------------------------- MODULE Snapshots -----------------------------
 EXTENDS Naturals, Integers
 
-\* reader.mjs:54-58 分别读取来源，再调用 buildSnapshot。
-\* 下列三次读取是独立观察，不是多文件事务。
-\* model.mjs:88 投影台账文本；候选阶段不表示自动推进。
 VARIABLES prior, phase, ledgerSource, contextSource, configSource, view, marks,
           result
 vars == <<prior, phase, ledgerSource, contextSource, configSource, view, marks,
@@ -33,14 +30,12 @@ Init ==
   /\ marks = [ledger |-> "pending", context |-> "pending", config |-> "pending"]
   /\ result = "pending"
 
-\* readSource(ledger) 可返回缺失、错误或可解析 CSV，包括有效空表。
 ReadLedger ==
   /\ phase = "ledger"
   /\ ledgerSource' \in {"people", "empty", "invalid", "missing"}
   /\ phase' = "context"
   /\ UNCHANGED <<prior, contextSource, configSource, view, marks, result>>
 
-\* 已用配置存在时，岗位表失效也会使别名目标校验失效。
 ReadContext ==
   /\ phase = "context"
   /\ contextSource' \in IF HasTrusted THEN {"ok", "invalid", "missing"}
@@ -55,8 +50,6 @@ ReadConfig ==
   /\ phase' = "project"
   /\ UNCHANGED <<prior, ledgerSource, contextSource, view, marks, result>>
 
-\* 同步纯函数 buildSnapshot 为一步，不是文件系统提交。
-\* model.mjs:557-570、583-591 整套保留可信投影。
 ProjectSnapshot ==
   /\ phase = "project"
   /\ view' = IF KeepTrusted THEN LastTrusted
@@ -96,7 +89,6 @@ TypeOK ==
                  {"pending", "ok", "missing", "error", "stale"}]
   /\ result \in {"pending", "fresh", "stale", "unknown"}
 
-\* 未知不能冒充零；配置来源失败时不能混合新旧口径。
 SnapshotTruth ==
   /\ ((phase = "done" /\ KeepTrusted) =>
        (view = LastTrusted /\ marks = StaleMarks /\ result = "stale"))

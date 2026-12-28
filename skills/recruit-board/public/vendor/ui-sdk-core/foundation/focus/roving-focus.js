@@ -1,4 +1,3 @@
-// src/foundation/focus/roving-focus.ts
 import { afterBind } from "../kernel/after-bind.js";
 import { moveIndex, rovingStop, stepFor } from "./collection.js";
 import { isRTL } from "../platform/env.js";
@@ -126,7 +125,6 @@ function createRovingFocus(context, options) {
     return order.list().filter(({ part }) => isFocusable(part)).map(({ part, el }) => ({ key: part.key, props: part.props, el }));
   }
   const roving = {
-    /** Joins a bound part to the group. Call it from the item slot's `bind` and return its cleanup. */
     bind(el, part) {
       const leave = order.add({ key: part.key, el, part });
       if (pending?.left && pending.from === el) {
@@ -189,7 +187,6 @@ function createRovingFocus(context, options) {
         queue(true);
       };
     },
-    /** The item's `tabindex`: `"0"` for the item with the stop, `"-1"` for the rest. Pure, so `attrs` can call it. */
     tabIndex(state, part) {
       const stop2 = state[key] ?? null;
       if (stop2 !== null) {
@@ -198,12 +195,6 @@ function createRovingFocus(context, options) {
       const eligible = options.claims ? options.claims(state, part) : !isDisabled(part) && isFocusable(part);
       return claim(part.key, eligible) ? "0" : "-1";
     },
-    /**
-     * Moves focus for a key pressed on an item's element. Returns the key it
-     * moved to, the key it moved from and whether Shift was held, so the
-     * caller can extend a selection, or `undefined` when the key isn't the
-     * group's. At either end without `loop`, `key` is `from`.
-     */
     keydown(event, el) {
       if (event.defaultPrevented || event.altKey) {
         return;
@@ -238,12 +229,7 @@ function createRovingFocus(context, options) {
       }
       return { key: to, from: from.key, shift: event.shiftKey };
     },
-    /** The items that can take focus now, in document order, with their elements. */
     items: focusables,
-    /**
-     * Focuses an item, or the one with the stop, or the first. An item that
-     * isn't rendered or focusable yet takes the stop now and focus once it can.
-     */
     focus(itemKey) {
       if (itemKey !== void 0) {
         const item = order.list().find(({ part }) => part.key === itemKey);
@@ -259,12 +245,6 @@ function createRovingFocus(context, options) {
       const list = order.list();
       (list.find((item) => item.key === stop) ?? list[0])?.el.focus();
     },
-    /**
-     * Moves the stop to an item as if focus had landed on it, for an item
-     * whose focus went elsewhere, like a menubar trigger whose menu took it.
-     * A group that doesn't `remember` ignores it, since its stop follows the
-     * preferred item.
-     */
     remember(itemKey) {
       if (!remember) {
         return;
@@ -272,15 +252,7 @@ function createRovingFocus(context, options) {
       remembered = itemKey;
       setStop(itemKey);
     },
-    /** Moves the stop to where the group's rules put it now. It also runs on its own after items join or leave and after state changes. */
     check,
-    /**
-     * Where the group's rules would put the stop if `preferred` said which
-     * items are preferred, like the tab a value from options selects, without
-     * moving it. Undefined while the bound items can't decide it, like when
-     * none is preferred yet: the item may be about to bind, as when its value
-     * changed, and the group decides once it has.
-     */
     stopFor: (preferred) => order.list().some(({ part }) => preferred(part)) ? stopFor(preferred) : void 0
   };
   return roving;

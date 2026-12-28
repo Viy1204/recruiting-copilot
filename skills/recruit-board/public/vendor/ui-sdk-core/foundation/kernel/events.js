@@ -1,4 +1,3 @@
-// src/foundation/kernel/events.ts
 function on(target, type, listener, options) {
   target.addEventListener(type, listener, options);
   return () => target.removeEventListener(type, listener, options);

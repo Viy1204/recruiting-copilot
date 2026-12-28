@@ -1,6 +1,4 @@
 -------------------------- MODULE InterviewFlow --------------------------
-\* 这是工作流义务，不证明执行者或外部日历必然遵守。
-\* 依据 skills/interview-schedule/SKILL.md:44-82 及 ADR 0005。
 VARIABLES phase, approved, calendar, invitation, schedule, ledger, event
 vars == <<phase, approved, calendar, invitation, schedule, ledger, event>>
 

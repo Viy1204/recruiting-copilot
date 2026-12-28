@@ -1,16 +1,3 @@
-/**
- * recruiting-copilot —— 浏览器端面板（可操作的远程浏览器）
- *
- * 挂进 shell.overlay（list 插槽），渲染一个右侧 dock 面板：
- * - 画面走 /plugins/recruiting-view/stream.mjpg（host 侧 CDP screencast 推帧）
- * - 鼠标 / 滚轮 / 键盘 / 中文 IME / 粘贴 全部回传 /input，等于在这里直接操作浏览器
- * - 默认「贴合」：把页面视口 emulate 成面板尺寸，所以文字是原生大小，不是缩小糊图
- * - 浏览器没起时面板里一键拉起（同 user-data-dir 同端口，boss 命令随后直连这只）
- *
- * 形态：dock 列而不是浮层 —— 面板打开时给 #root 加 margin-right 让聊天区真正
- * 让出宽度（借鉴 dsh-better-sidebar 的 layout-push 手法），视觉上就是 DSH 的
- * 第四列；颜色全部走 --dsw-* token。
- */
 window.__ModuleLoader__.load({
 	id: "recruiting-copilot",
 	factory: (require) => {
@@ -24,34 +11,22 @@ window.__ModuleLoader__.load({
 		const MIN_W = 360;
 		const WIDTH_KEY = "rcp.panel.width";
 		const COLLAPSED_KEY = "rcp.panel.collapsed";
-		// 页面视口固定尺寸按源分开：两个平台的列宽不一样，一个数字伺候不了两家。
-		// 面板自身可随意拖宽，画面按比例缩放，黑边由 normalize() 兜底。
-		// BOSS 的 958×1149 是用户确认过渲染最完整的尺寸。
-		// 实拍量出来的：猎聘在 958 下会出横向滚动条，且「立即沟通」按钮被挤出可视区
-		// ——那个按钮正是手动打招呼要点的；1280 能露出按钮但日期列被截断；1440 下
-		// 候选人的完整工作历和起止年月都读得全。
 		const FIXED_VIEWPORT = {
 			boss: { width: 958, height: 1149 },
 			liepin: { width: 1440, height: 1149 }
 		};
 		const DEFAULT_VIEWPORT = FIXED_VIEWPORT.boss;
 
-		// 空态提示按源分开说。猎聘那条尤其重要：旧版 liepin-cli 用 puppeteer.launch()
-		// 分配随机端口，面板永远探不到，点「启动浏览器」也不会有任何变化——不写清楚
-		// 用户只会以为是浏览器没开。
 		const EMPTY_HINT = {
 			boss: "用 boss-cli 同一用户数据目录和调试端口，登录态通用",
 			liepin: "需要 liepin-cli 支持固定调试端口 53471（旧版本用随机端口，面板接管不了，" +
 				"先跑 npm update -g @viyzhu/liepin-cli）；版本已够就点上面的按钮启动"
 		};
 
-		// ── 样式（注入一次）──────────────────────────────────────────────
 		const css = [
-			// dock 推挤：面板打开时应用让出宽度（--rcp-dock-width 由组件写入）
 			"#root{margin-right:var(--rcp-dock-width,0px);transition:margin-right var(--ds-transition-duration-slow,.3s) var(--ds-ease-in-out,ease)}",
 			"body[data-rcp-dragging='true'] #root{transition:none}",
 			"@media (prefers-reduced-motion:reduce){#root{transition:none}}",
-			// 面板本体：dock 列 = 通栏贴边、无圆角无阴影、左边框，像 DSH 的 details 列
 			".rcp-panel{position:fixed;z-index:60;display:flex;flex-direction:column;box-sizing:border-box;border-left:1px solid var(--dsw-alias-border-l2,#333);background:var(--dsw-alias-bg-layer-1,#1b1b1f);overflow:hidden}",
 			".rcp-panel[data-mode='side']{right:0;top:0;bottom:0;min-width:360px;max-width:92vw}",
 			".rcp-panel[data-mode='max']{left:0;right:0;top:0;bottom:0;width:auto!important;border-left:none}",
@@ -100,7 +75,6 @@ window.__ModuleLoader__.load({
 			document.head.appendChild(tag);
 		}
 
-		// ── 输入事件队列：单飞行 POST，按 TCP 顺序到达 host ────────────────
 		function makeInputQueue(source) {
 			let queue = [];
 			let flying = false;
@@ -122,7 +96,6 @@ window.__ModuleLoader__.load({
 			};
 			return {
 				push(ev) {
-					// 连续 mouseMoved 合并成最后一个，避免拖动时堆积。
 					const last = queue[queue.length - 1];
 					if (ev.kind === "mouse" && ev.type === "mouseMoved" && last && last.kind === "mouse" && last.type === "mouseMoved") {
 						queue[queue.length - 1] = ev;
@@ -134,12 +107,10 @@ window.__ModuleLoader__.load({
 			};
 		}
 
-		/** DOM 修饰键位 → CDP modifiers 位掩码（alt1 ctrl2 meta4 shift8）。 */
 		function modifiersOf(e) {
 			return (e.altKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.metaKey ? 4 : 0) | (e.shiftKey ? 8 : 0);
 		}
 
-		/** 事件坐标 → 图像内容区归一化坐标（兼容 object-fit: contain 的黑边）。 */
 		function normalize(e, box, img) {
 			const rect = box.getBoundingClientRect();
 			const natW = img?.naturalWidth || 0;
@@ -165,7 +136,6 @@ window.__ModuleLoader__.load({
 
 		const BUTTONS = ["left", "middle", "right", "back", "forward"];
 
-		/** 默认折叠：只有明确存过 "0" 才展开，读不到就当折叠（安全侧默认）。 */
 		function readStoredCollapsed() {
 			try {
 				return localStorage.getItem(COLLAPSED_KEY) !== "0";
@@ -178,33 +148,18 @@ window.__ModuleLoader__.load({
 			try {
 				const saved = Number.parseInt(localStorage.getItem(WIDTH_KEY), 10);
 				if (Number.isFinite(saved) && saved >= MIN_W) return Math.min(saved, Math.floor(window.innerWidth * 0.92));
-			} catch { /* 无 localStorage 时走默认 */ }
+			} catch { }
 			return Math.min(Math.round(window.innerWidth * 0.42), 720);
 		}
 
-		// ── 面板组件 ────────────────────────────────────────────────────
 		function BrowserPanel() {
 			const [state, setState] = react.useState(null);
-			/** 一次性提示（控制动作被拒绝等），点掉即消失。 */
 			const [notice, setNotice] = react.useState(null);
 			const [activeSource, setActiveSource] = react.useState("boss");
-			/**
-			 * 默认折叠，且记在 localStorage 里。
-			 *
-			 * 展开会立刻发 `watch on`（看门狗浏览器掉线就自动重新拉起）并订阅 screencast，
-			 * 也就是说「面板可见」等于「持续对招聘站产生活动」。账号被风控限制期间这是有害的：
-			 * 2026-08-18 实测 `boss shutdown` 之后 16 秒就被自愈拉回来，限制被一路延长。
-			 * 所以默认必须是折叠，而且要持久化——不然重开 DSH 会话就悄悄回到展开态。
-			 */
 			const [collapsed, setCollapsed] = react.useState(readStoredCollapsed);
 			const [mode, setMode] = react.useState("side");
 			const [width, setWidth] = react.useState(readStoredWidth);
 			const [fit, setFit] = react.useState(true);
-			/**
-			 * 默认只读。面板送出的鼠标/键盘是 CDP 合成事件，而且**完全不在 boss-cli 那套
-			 * 保护之下**（那五层挂在 CLI 进程自己的 CDP session 上，进程一退出就全失效）。
-			 * 要动手时用工具栏的 🔒/🖱 显式打开，别让它成为默认路径。
-			 */
 			const [interactive, setInteractive] = react.useState(false);
 			const [focused, setFocused] = react.useState(false);
 			const [addr, setAddr] = react.useState("");
@@ -213,19 +168,13 @@ window.__ModuleLoader__.load({
 
 			const bodyRef = react.useRef(null);
 			const imgRef = react.useRef(null);
-			// MJPEG 是 multipart 长连接：<img> 从 DOM 摘掉时 Chrome **不保证**中断请求，
-			// 连接会连着却不再读取。host 那边 res.write() 迟早写不动、置 backedUp 后永远
-			// 等不到 drain，于是成了僵尸——既占着 Chrome 的同源连接槽（HTTP/1.1 约 6 条），
-			// 又占着本镜像的订阅者（害 host 一直轮询截图）。切几次源就把槽位占满，新 stream
-			// 抢不到连接，表现为「切换卡顿，然后两个源都没画面」。
-			// React 会先用 null 调一次 callback ref，正好是掐断上一个元素的时机。
 			const setImgEl = react.useCallback((el) => {
 				const prev = imgRef.current;
 				if (prev !== null && prev !== el) {
 					try {
 						prev.src = "";
 						prev.removeAttribute("src");
-					} catch { /* 元素已被移除 */ }
+					} catch { }
 				}
 				imgRef.current = el;
 			}, []);
@@ -246,7 +195,6 @@ window.__ModuleLoader__.load({
 					.catch(() => ({ ok: false }));
 			}, []);
 
-			// 状态轮询
 			react.useEffect(() => {
 				let alive = true;
 				const loadState = () => {
@@ -265,7 +213,6 @@ window.__ModuleLoader__.load({
 				};
 			}, []);
 
-			// dock 推挤：dock 态把宽度写给 #root 的 margin-right；折叠/整屏时让出 0。
 			react.useEffect(() => {
 				const dock = mode === "side" && !collapsed ? Math.round(width) : 0;
 				document.documentElement.style.setProperty("--rcp-dock-width", `${dock}px`);
@@ -274,21 +221,18 @@ window.__ModuleLoader__.load({
 				};
 			}, [mode, collapsed, width]);
 
-			// 记住面板宽度（刷新后恢复）
 			react.useEffect(() => {
 				try {
 					localStorage.setItem(WIDTH_KEY, String(width));
-				} catch { /* 忽略 */ }
+				} catch { }
 			}, [width]);
 
-			// 记住折叠状态：展开等于持续对招聘站产生活动，不能让重开会话把它悄悄打开
 			react.useEffect(() => {
 				try {
 					localStorage.setItem(COLLAPSED_KEY, collapsed ? "1" : "0");
-				} catch { /* 忽略 */ }
+				} catch { }
 			}, [collapsed]);
 
-			// 盯梢：面板未折叠时告诉 host「浏览器崩了自动重新拉起」
 			react.useEffect(() => {
 				control("watch", { on: !collapsed });
 				return () => {
@@ -304,13 +248,10 @@ window.__ModuleLoader__.load({
 			const launching = active?.launching === true;
 			const viewport = active?.viewport ?? { width: 0, height: 0 };
 
-			// 地址栏跟随真实 URL（用户正在编辑时不覆盖）
 			react.useEffect(() => {
 				if (!addrDirty) setAddr(active?.targetUrl ?? "");
 			}, [active?.targetUrl, addrDirty]);
 
-			// 贴合：页面视口按源固定（与面板大小解耦——面板拖宽只影响显示缩放，不影响
-			// 页面渲染尺寸，保证页面永远截得全）。切源必须重发，两家尺寸不同。
 			react.useEffect(() => {
 				if (!fit) {
 					control("unfit");
@@ -324,12 +265,10 @@ window.__ModuleLoader__.load({
 				});
 			}, [fit, collapsed, mode, control, sourceName]);
 
-			// 断线后重连：重挂 MJPEG（img 的 src 不变时不会自动重连）
 			react.useEffect(() => {
 				if (connected) setStreamKey((k) => k + 1);
 			}, [connected, sourceName]);
 
-			// 面板拖宽（dock 贴边：宽度 = 视口右缘到鼠标）
 			react.useEffect(() => {
 				const onMove = (e) => {
 					if (!dragging.current) return;
@@ -348,7 +287,6 @@ window.__ModuleLoader__.load({
 				};
 			}, []);
 
-			// ── 输入转发 ─────────────────────────────────────────────────
 			const sendMouse = react.useCallback((type, e, extra) => {
 				const box = bodyRef.current;
 				if (!box) return;
@@ -416,7 +354,7 @@ window.__ModuleLoader__.load({
 
 			const onKey = react.useCallback((e, type) => {
 				if (!interactive || !connected) return;
-				if (e.isComposing || e.keyCode === 229) return; // 交给 IME，compositionend 再发
+				if (e.isComposing || e.keyCode === 229) return;
 				e.preventDefault();
 				e.stopPropagation();
 				const printable = e.key.length === 1 && !e.ctrlKey && !e.metaKey;
@@ -583,7 +521,6 @@ window.__ModuleLoader__.load({
 					})
 					: null,
 				head,
-				// 熔断提示不可点掉：它反映的是 host 真实状态，只有解除才消失。
 				active?.risk
 					? h(
 						"div",
@@ -616,7 +553,6 @@ window.__ModuleLoader__.load({
 			);
 		}
 
-		/** 客户端插件主体：注册右侧面板到 shell.overlay。 */
 		function apply(ctx) {
 			// slots 是 cordis 服务，必须经 inject 才能访问；放子纤维里等服务就绪再注册。
 			ctx.inject(["slots"], (ctx) => {

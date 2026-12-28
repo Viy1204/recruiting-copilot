@@ -1,10 +1,3 @@
-/**
- * 端到端验证输入回传：自己开一条 CDP 在页面里装一个探针（记录收到的
- * mousemove / keydown / wheel），再通过 harness 的 /input 发事件，读回探针结果。
- * 用 F13 这种无副作用的键，不会在页面里留下任何输入。
- *
- *   node tests/input-e2e.mjs [harnessPort] [cdpPort]
- */
 const harnessPort = Number(process.argv[2] ?? 3081);
 const cdpPort = Number(process.argv[3] ?? 53470);
 
@@ -54,7 +47,6 @@ const post = (path, body) => fetch(`http://127.0.0.1:${harnessPort}/plugins/recr
 
 const viewport = (await post("input", { events: [] })).viewport;
 
-// 键盘事件只送到焦点元素；页面焦点常在 iframe 里，先把焦点拉回顶层文档再验。
 await evaluate("(() => { document.body.tabIndex = -1; document.body.focus(); return document.activeElement?.tagName; })()");
 
 await post("input", {

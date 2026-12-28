@@ -13,7 +13,6 @@ const ioError = (code, message, status = 400, extra = {}) =>
   Object.assign(new Error(message), { code, status, ...extra });
 
 /**
- * Replaces workspace root path occurrences in error messages to avoid leaking local paths.
  * @param {string} message
  * @param {string | null | undefined} root
  */
@@ -29,7 +28,6 @@ export function sanitizeWorkspaceMessage(message, root) {
 }
 
 /**
- * Decodes UTF-8 (with optional BOM) or BOM-tagged UTF-16 bytes and provides a lossless encoder.
  * @param {Buffer | Uint8Array} bytes
  * @param {{ label?: string, code?: string, status?: number }} [options]
  */
@@ -72,7 +70,6 @@ export function decodeTextWithMeta(
 }
 
 /**
- * Decodes strict UTF-8 bytes without allowing invalid byte sequences.
  * @param {Buffer | Uint8Array} bytes
  * @param {{ label?: string, code?: string, status?: number, stripBom?: boolean }} [options]
  */
@@ -89,9 +86,6 @@ export function decodeUTF8Strict(
 }
 
 /**
- * Inspects a workspace-relative path segment by segment, rejecting traversal and any symlink/junction.
- * Always checks parent segments before reporting `missing`, so a symlinked directory with a missing
- * child is reported as `unsafe` (`SYMLINK_ESCAPE`) rather than `missing`.
  * @param {string} root
  * @param {string} relativePath
  */
@@ -136,7 +130,6 @@ export async function inspectRelativePath(root, relativePath) {
 }
 
 /**
- * Walks and optionally creates a workspace subdirectory segment by segment, rejecting symlinks/junctions.
  * @param {string} root
  * @param {string[]} parts
  * @param {{ create?: boolean, code?: string, status?: number }} [options]
@@ -179,8 +172,6 @@ export async function ensureSafeDirectory(
 }
 
 /**
- * Safely reads a regular file inside a workspace with segment-by-segment symlink checks,
- * pre-read size validation, O_NOFOLLOW open, and fstat dev/ino consistency verification.
  * @param {string} root
  * @param {string} relativePath
  * @param {{ maxBytes?: number, label?: string, decode?: boolean, encodingCode?: string }} [options]
@@ -233,9 +224,6 @@ export async function readSafeWorkspaceFile(
 }
 
 /**
- * Reads a JSON object from a workspace-scoped `--input-file` path.
- * Relative paths resolve against `root` (never `process.cwd()`), symlinks/junctions are rejected,
- * regular-file type and size limits are enforced before reading into memory, and UTF-8 BOM is stripped.
  * @param {string} root
  * @param {string} inputPath
  * @param {{ maxBytes?: number, label?: string, code?: string }} [options]
@@ -287,7 +275,6 @@ export async function readWorkspaceInputJSON(
 }
 
 /**
- * Atomically writes bytes to `targetFile` via exclusive temp file + fsync + optional pre-rename hook + rename.
  * @param {string} targetFile
  * @param {Buffer | Uint8Array | string} content
  * @param {{ mode?: number, tempPrefix?: string, beforeRename?: () => Promise<void> | void }} [options]
@@ -317,7 +304,6 @@ export async function writeAtomicFile(
 }
 
 /**
- * Executes `operation` while holding an exclusive workspace lock file under `runtime/recruit-board/roles`.
  * @param {string} root
  * @param {string} lockName
  * @param {(lockDir: string) => Promise<T>} operation

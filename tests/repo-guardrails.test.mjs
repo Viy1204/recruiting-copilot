@@ -1,8 +1,8 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { linkDir } from './helpers/symlink.mjs';
@@ -311,6 +311,9 @@ test('搜寻指引必须绑定快照和岗位，保留猎聘限额与渠道结�
   assertRules(root);
   await put(root, file, '渠道结论沉淀在已对齐决策或岗位表备注');
   assertRules(root, 'channel-history-destination');
+  await put(root, file, '热卡、冷日志、明确授权');
+  await put(root, 'skills/recruit-daily/SKILL.md', 'CONTEXT 里若已沉淀"某岗某渠道无效"的结论，可按结论跳过。');
+  assertRules(root, 'channel-history-destination');
 });
 
 test('离线计划由执行器生成，指令只引用入口，不能列旧步骤或裸跑', async t => {
@@ -411,4 +414,86 @@ test('健康检查示例与台账序号口径拒绝旧版本', async t => {
   await put(root, hosts, sample);
   await put(root, ledger, '- **序号**：自动接末行递增。');
   assertRules(root, 'ledger-sequence-guide');
+});
+
+const scanComments = root => spawnSync(process.execPath, ['--expose-internals', 'scripts/check-comments.mjs', root], {
+  encoding: 'utf8', windowsHide: true
+});
+
+test('注释棘轮放行机器指令、URL、正则、嵌套模板和 shell 文本', async t => {
+  const root = await makeFixtureRepo(t);
+  await put(root, 'cli.mjs', [
+    '#!/usr/bin/env node',
+    '// SPDX-License-Identifier: MIT',
+    '/* c8 ignore next */',
+    'const endpoint = "https://example.invalid/a/*b*/";',
+    "const escaped = 'it\\'s // still a string';",
+    'const url = /https?:\\/\\/[^/]+[/*]/g;',
+    'const result = `// ${`/* ${url.test(endpoint)} */`}`;',
+    'if (result) /[/*]/.test(result);'
+  ].join('\n'));
+  await put(root, 'sample.ts', '// @ts-check\ntype URLString = "https://a.invalid";');
+  await put(root, 'sample.sh', '#!/bin/sh\necho "# ok"\ncat <<\'EOF\'\n# example\nEOF\n');
+  await put(root, 'sample.css', 'a { content: "/*text*/"; background: url(https://example.invalid/x); }');
+  await put(root, '.audit/out.js', '// ignored');
+  await put(root, 'node_modules/out.js', '// ignored');
+  const result = scanComments(root);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /PASS: comment ratchet/);
+});
+
+test('注释棘轮在总量未满时也拒绝一条新废话和模板插值中的真实注释', async t => {
+  const root = await makeFixtureRepo(t);
+  await put(root, 'nested/sample.mjs', 'const a = 1; // 设置 a 为 1\n');
+  const single = scanComments(root);
+  assert.equal(single.status, 1);
+  assert.match(single.stderr, /\[comment-ratchet\] nested\/sample\.mjs:1: unapproved comment/);
+  await put(root, 'nested/sample.mjs', 'const n = 4 / 2;\nconst s = `https://x/${n /* real */}`;');
+  await put(root, 'sheet.css', 'a { color: red; } /* new */');
+  await put(root, 'run.sh', 'echo "$#" # new');
+  await put(root, 'example.ts', 'const s: string = "https://x"; // new');
+  const multiple = scanComments(root);
+  assert.equal(multiple.status, 1);
+  for (const location of ['sample.mjs:2', 'sheet.css:1', 'run.sh:1', 'example.ts:1']) {
+    assert.ok(multiple.stderr.includes(location), multiple.stderr);
+  }
+});
+
+test('机器指令也受总量上限约束，版权头除外', async t => {
+  const root = await makeFixtureRepo(t);
+  const header = '/**\n * Copyright 2026 Example\n */\n';
+  const line = 'const unused = /* @__PURE__ */ f();\n';
+  const sample = n => header + Array.from({ length: n }, (_, i) => line.replace('unused', 'v' + i)).join('');
+  await put(root, 'generated.js', sample(130));
+  assert.equal(scanComments(root).status, 0);
+  await put(root, 'generated.js', sample(131));
+  const over = scanComments(root);
+  assert.equal(over.status, 1);
+  assert.match(over.stderr, /131 comments exceed limit 130/);
+});
+
+test('验收服务拒绝终止或超时时保留清理凭据', async t => {
+  const root = await makeFixtureRepo(t);
+  const file = path.join(root, 'state.json');
+  const logFile = path.join(root, 'server.log');
+  const state = JSON.stringify({ pid: 123, logFile });
+  await writeFile(file, state);
+  await writeFile(logFile, 'preserve');
+  for (const denied of [true, false]) {
+    const probe = `
+      let now = 0;
+      Date.now = () => now += 4000;
+      process.kill = (pid, signal) => {
+        if (signal !== 0 && ${denied}) throw Object.assign(new Error('denied'), { code: 'EPERM' });
+        return true;
+      };
+      process.argv = ['node', 'control-board', 'cleanup', '--state', process.argv[1]];
+      await import('./.claude/skills/verify-recruit-board/scripts/control-board.mjs');
+    `;
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', probe, file], { encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, denied ? /denied/ : /server did not stop/);
+    assert.equal(await readFile(file, 'utf8'), state);
+    assert.equal(await readFile(logFile, 'utf8'), 'preserve');
+  }
 });

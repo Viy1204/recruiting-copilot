@@ -1,4 +1,3 @@
-// src/foundation/text/fuzzy.ts
 import { normalize } from "./typeahead.js";
 import { startsWord } from "./match.js";
 var coverage = (needle, haystack) => 0.09 * needle.length / haystack.length;

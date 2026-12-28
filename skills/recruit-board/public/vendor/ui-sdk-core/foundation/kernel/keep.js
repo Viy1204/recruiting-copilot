@@ -1,4 +1,3 @@
-// src/foundation/kernel/keep.ts
 import { dev, warn } from "./dev-stub.js";
 var lifecycles = /* @__PURE__ */ new WeakMap();
 var making;

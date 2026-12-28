@@ -1,4 +1,3 @@
-// src/foundation/kernel/after-bind.ts
 var pending = /* @__PURE__ */ new Set();
 function afterBind(write) {
   pending.add(write);

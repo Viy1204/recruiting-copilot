@@ -29,6 +29,7 @@ const unitTestFiles = readdirSync(path.join(root, 'tests'))
   .map(name => path.join('tests', name));
 
 runStep('1/5 repo guardrails', process.execPath, ['scripts/check-repo-guardrails.mjs']);
+runStep('1/5 comment ratchet', process.execPath, ['--expose-internals', 'scripts/check-comments.mjs']);
 runStep('2/5 unit, CLI, UI, and sync tests', process.execPath, ['--test', ...unitTestFiles]);
 runStep('3/5 rounds web behavior tests', process.execPath, ['--test', 'verification/rounds-web-behavior.mjs']);
 runStep('4/5 deploy UI tests', process.execPath, ['--test', 'verification/deploy-ui.test.mjs']);

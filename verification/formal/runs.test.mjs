@@ -14,7 +14,6 @@ const later = '2026-11-04T11:00:00.000Z';
 const settled = run => run.steps.every(step => ['completed', 'skipped'].includes(step.status));
 const receipt = stepId => ({ id: 'formal-receipt', stepId, candidateId: JSON.stringify(['虚构候选甲', '虚构岗位']), action: '记录虚构核验', outcome: '仅供契约验证', attention: 'none', nextAction: null });
 
-// 与 Runs.tla 的两项步骤投影相同，但状态转换实际调用产品公开入口。
 test('两项代表步骤的所有可达顺序：禁止假完成，结束后禁止新进度写入', () => {
   let initial = createRun({ id: 'formal-runs-domain', workflow: 'init', now });
   const ids = [initial.steps[0].id, initial.steps.at(-1).id];

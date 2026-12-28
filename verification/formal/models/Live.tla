@@ -1,8 +1,5 @@
 ------------------------------- MODULE Live -------------------------------
 EXTENDS Naturals
-\* createSnapshotController 对应 public/live.mjs:23-83。
-\* current/obsolete 抽象 request.generation === generation 的比较结果；
-\* 同一请求尚未结束时，重复失效对这项比较具有相同效果。
 VARIABLES active, flight, queued, timedOut, loads, delivery
 vars == <<active, flight, queued, timedOut, loads, delivery>>
 
