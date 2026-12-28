@@ -53,7 +53,6 @@ async function readSafeWorkspaceText(root, relativePath, { required = false, lab
 }
 
 /**
- * Extracts only global workspace rules from CONTEXT.md, excluding per-role status and decision chronicles.
  * @param {string} contextText
  * @returns {string}
  */
@@ -142,7 +141,6 @@ function isNewestFirst(firstRow, lastRow) {
 }
 
 /**
- * Slices a legacy _internal document's keyword iteration table down to the latest N rounds.
  * @param {string} text
  * @param {{ maxRounds?: number }} [options]
  * @returns {{ text: string, omittedRounds: number, totalRounds: number }}
@@ -266,7 +264,6 @@ function renderRoleContextMarkdown({ role, globalContextText, internal, sourcing
 }
 
 /**
- * Bundles global rules from CONTEXT.md, target role metadata, and sliced _internal doc for a single role.
  * @param {{ workspace: string, role: string, maxRounds?: number }} options
  */
 export async function buildRoleContext({ workspace, role, maxRounds = 2 }) {
@@ -367,7 +364,6 @@ export async function buildRoleContext({ workspace, role, maxRounds = 2 }) {
 }
 
 /**
- * CLI entrypoint for role-context.mjs.
  * @param {string[]} argv
  */
 export async function roleContextCLI(argv) {

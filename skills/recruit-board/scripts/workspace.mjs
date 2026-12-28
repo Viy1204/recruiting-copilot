@@ -38,7 +38,6 @@ const readSafeFile = (root, relativePath, label = relativePath) =>
   readSafeWorkspaceFile(root, relativePath, { label, decode: true });
 
 /**
- * Generates a deterministic role_id matching ROLE_ID_PATTERN and avoiding collisions with usedIds.
  * @param {string} name
  * @param {Iterable<string>} [usedIds]
  * @returns {string}
@@ -88,15 +87,15 @@ const ALIGNED_DECISIONS_HEADING_RE = /^(?:[一二三四五六七八九十\d]+[�
 const EMPTY_DECISION_PLACEHOLDER_RE = /^(?:[（(]?无[）)]?|—|-|暂无)$/;
 
 /**
- * Inspects CONTEXT.md outside fenced code blocks for section distribution and content hygiene smells.
  * @param {string} text
  */
 export function inspectContextHygiene(text) {
   const normalized = String(text ?? '').replace(/^\uFEFF/, '');
-  const lines = normalized.split(/\r?\n/);
+  const lines = normalized.split('\n');
   const totalBytes = Buffer.byteLength(normalized, 'utf8');
 
   const rawSections = [];
+  let offset = 0;
   let currentSection = null;
   let fence = null;
   const overrideLines = [];
@@ -105,22 +104,20 @@ export function inspectContextHygiene(text) {
   const legacyAlignedDecisionLines = [];
 
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+    const start = offset;
+    offset += lines[i].length + 1;
+    const line = lines[i].replace(/\r$/, '');
     const lineNo = i + 1;
     const nextFence = updateFenceState(line, fence);
     if (fence || nextFence) {
       fence = nextFence;
-      if (currentSection) currentSection.lines.push(line);
       continue;
     }
 
     const h2 = /^##\s+(.+)$/.exec(line);
     if (h2) {
-      if (currentSection) currentSection.endLine = lineNo - 1;
-      currentSection = { title: h2[1].trim(), startLine: lineNo, endLine: lines.length, lines: [line] };
+      currentSection = { title: h2[1].trim(), startLine: lineNo, start };
       rawSections.push(currentSection);
-    } else if (currentSection) {
-      currentSection.lines.push(line);
     }
 
     if (OVERRIDE_LAYER_RE.test(line)) overrideLines.push(lineNo);
@@ -135,13 +132,15 @@ export function inspectContextHygiene(text) {
     }
   }
 
-  const sections = rawSections.map(section => {
-    const sectionBytes = Buffer.byteLength(section.lines.join('\n'), 'utf8');
+  const sections = rawSections.map((section, i) => {
+    const next = rawSections[i + 1];
+    const endLine = next ? next.startLine - 1 : lines.length;
+    const sectionBytes = Buffer.byteLength(normalized.slice(section.start, next?.start), 'utf8');
     return {
       title: section.title,
       startLine: section.startLine,
-      endLine: section.endLine,
-      lines: section.lines.length,
+      endLine,
+      lines: endLine - section.startLine + 1,
       bytes: sectionBytes,
       sharePct: totalBytes > 0 ? Math.round((sectionBytes / totalBytes) * 1000) / 10 : 0
     };
@@ -157,7 +156,6 @@ export function inspectContextHygiene(text) {
 }
 
 /**
- * Validates workspace structure, pointers, sizes, config, ledger, context hygiene, and board parity.
  * @param {string} workspace
  * @param {{ maxContextBytes?: number, maxInternalBytes?: number, maxContextLines?: number }} [options]
  */
@@ -572,7 +570,6 @@ const ensureSafeDirectory = (root, relativeParts) =>
   ensureWorkspaceDirectory(root, relativeParts, { create: true, code: 'UNSAFE_WORKSPACE_PATH', status: 403 });
 
 /**
- * Idempotently upgrades a workspace's CONTEXT.md role table and initializes changelog/logs directories.
  * @param {string} workspace
  * @param {{ dryRun?: boolean, now?: string | (() => string) }} [options]
  */
@@ -723,7 +720,6 @@ function parseFlags(args, allowed, booleanFlags = []) {
 }
 
 /**
- * CLI entrypoint for workspace.mjs (supports `validate` and `migrate`).
  * @param {string[]} argv
  */
 export async function workspaceCLI(argv) {

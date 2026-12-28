@@ -1,8 +1,6 @@
 import { symlink } from 'node:fs/promises';
 
 /**
- * Creates a directory symlink on POSIX or a directory junction on Windows,
- * which works without elevated symlink privileges.
  * @param {string} target
  * @param {string} linkPath
  */
@@ -11,9 +9,6 @@ export async function linkDir(target, linkPath) {
 }
 
 /**
- * Attempts to create a file symlink. On Windows without developer-mode or
- * admin symlink privilege (`EPERM`), records a test diagnostic and returns `false`
- * instead of failing `npm test`. All other errors are rethrown.
  * @param {{ diagnostic?: (message: string) => void } | null | undefined} t
  * @param {string} target
  * @param {string} linkPath

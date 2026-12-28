@@ -1,12 +1,14 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { linkDir } from './helpers/symlink.mjs';
 import { checkRepoGuardrails } from '../scripts/check-repo-guardrails.mjs';
+import { scanJsComments } from '../scripts/check-comments.mjs';
+import { evaluateNodeCheckOutput } from '../.claude/skills/verify/scripts/verify-offline.mjs';
 
 async function makeFixtureRepo(t) {
   const root = await mkdtemp(path.join(tmpdir(), 'rc-guardrails-'));
@@ -311,6 +313,9 @@ test('搜寻指引必须绑定快照和岗位，保留猎聘限额与渠道结�
   assertRules(root);
   await put(root, file, '渠道结论沉淀在已对齐决策或岗位表备注');
   assertRules(root, 'channel-history-destination');
+  await put(root, file, '热卡、冷日志、明确授权');
+  await put(root, 'skills/recruit-daily/SKILL.md', 'CONTEXT 里若已沉淀"某岗某渠道无效"的结论，可按结论跳过。');
+  assertRules(root, 'channel-history-destination');
 });
 
 test('离线计划由执行器生成，指令只引用入口，不能列旧步骤或裸跑', async t => {
@@ -358,8 +363,11 @@ test('看板验收说明强制步骤顺序、前置条件与索引双向覆盖',
 test('隔离验证不探测调用者的锁，且拒绝未隔离的主目录和缺少隔离证据的子集', async t => {
   const root = await makeFixtureRepo(t);
   const headers = ['2/5 unit, CLI, UI, and sync tests', '3/5 rounds web behavior tests', '4/5 deploy UI tests'];
-  const log = 'PASS: repo guardrails (0 violations)\n' + headers.map(name =>
+  const log = 'PASS: repo guardrails (0 violations)\nPASS: comment ratchet (62/62 comments, 142 lines, 115 files)\n' + headers.map(name =>
     '==> ' + name + '\n# tests 1\n# pass 1\n# fail 0\n# skipped 0\n# cancelled 0\n# todo 0\n').join('');
+  const missing = evaluateNodeCheckOutput({ exitCode: 0, stdout: log.replace(/^PASS: comment ratchet.*$/m, '') });
+  assert.equal(missing.commentRatchetOk, false);
+  assert.equal(missing.ok, false);
   const probe = `
     import { promises } from 'node:fs';
     import { syncBuiltinESMExports } from 'node:module';
@@ -411,4 +419,197 @@ test('健康检查示例与台账序号口径拒绝旧版本', async t => {
   await put(root, hosts, sample);
   await put(root, ledger, '- **序号**：自动接末行递增。');
   assertRules(root, 'ledger-sequence-guide');
+});
+
+const scanComments = root => spawnSync(process.execPath, ['scripts/check-comments.mjs', root], {
+  encoding: 'utf8', windowsHide: true
+});
+
+test('注释棘轮放行机器指令、URL、正则、嵌套模板和 shell 文本', async t => {
+  const root = await makeFixtureRepo(t);
+  await put(root, 'cli.mjs', [
+    '#!/usr/bin/env node',
+    '// SPDX-License-Identifier: MIT',
+    '/* c8 ignore next */',
+    'const endpoint = "https://example.invalid/a/*b*/";',
+    "const escaped = 'it\\'s // still a string';",
+    'const url = /https?:\\/\\/[^/]+[/*]/g;',
+    'const result = `// ${`/* ${url.test(endpoint)} */`}`;',
+    'if (result) /[/*]/.test(result);'
+  ].join('\n'));
+  await put(root, 'sample.ts', '// @ts-check\ntype URLString = "https://a.invalid";');
+  await put(root, 'sample.sh', '#!/bin/sh\necho "# ok"\ncat <<\'EOF\'\n# example\nEOF\n');
+  await put(root, 'sample.css', 'a { content: "/*text*/"; background: url(https://example.invalid/x); }');
+  await put(root, '.audit/out.js', '// ignored');
+  await put(root, 'node_modules/out.js', '// ignored');
+  const result = scanComments(root);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /PASS: comment ratchet/);
+});
+
+test('注释棘轮在总量未满时也拒绝一条新废话和模板插值中的真实注释', async t => {
+  const root = await makeFixtureRepo(t);
+  await put(root, 'nested/sample.mjs', 'const a = 1; // 设置 a 为 1\n');
+  const single = scanComments(root);
+  assert.equal(single.status, 1);
+  assert.match(single.stderr, /\[comment-ratchet\] nested\/sample\.mjs:1: unapproved comment/);
+  await put(root, 'nested/sample.mjs', 'const n = 4 / 2;\nconst s = `https://x/${n /* real */}`;');
+  await put(root, 'sheet.css', 'a { color: red; } /* new */');
+  await put(root, 'run.sh', 'echo "$#" # new');
+  await put(root, 'example.ts', 'const s: string = "https://x"; // new');
+  const multiple = scanComments(root);
+  assert.equal(multiple.status, 1);
+  for (const location of ['sample.mjs:2', 'sheet.css:1', 'run.sh:1', 'example.ts:1']) {
+    assert.ok(multiple.stderr.includes(location), multiple.stderr);
+  }
+});
+
+test('机器指令也受总量上限约束，版权头除外', async t => {
+  const root = await makeFixtureRepo(t);
+  const header = '/**\n * Copyright 2026 Example\n */\n';
+  const line = 'const unused = /* @__PURE__ */ f();\n';
+  const sample = n => header + Array.from({ length: n }, (_, i) => line.replace('unused', 'v' + i)).join('');
+  await put(root, 'generated.js', sample(62));
+  assert.equal(scanComments(root).status, 0);
+  await put(root, 'generated.js', sample(63));
+  const over = scanComments(root);
+  assert.equal(over.status, 1);
+  assert.match(over.stderr, /63 comments exceed limit 62/);
+});
+
+test('JS 词法扫描精确定位 shebang、嵌套插值和除法后的注释', () => {
+  const text = [
+    '#!/usr/bin/env node',
+    "const s = 'a\\\n//b';",
+    'const r = /[/][/*]\\\\\\//g;',
+    'if (a(b)) /[/*]/.test(s); while (n) /[//]/.test(s);',
+    'for (; n;) /[/*]/.test(s); with (o) /[//]/.test(s);',
+    'const t = `// ${`/* ${({n: 1}).n /* real */} */`}`;',
+    'const d = a! / 2 / 3; // divide',
+    'x = x++ / 2; a.if(x) / 2; /* end */'
+  ].join('\r\n');
+  const expected = ['#!/usr/bin/env node', '/* real */', '// divide', '/* end */'];
+  assert.deepEqual(scanJsComments(text), expected.map(raw => {
+    const start = text.indexOf(raw);
+    return { start, end: start + raw.length };
+  }));
+});
+
+test('标准 Node 直接扫描 TS 和 CJS，跳过指定 vendor 目录且仍检查同名目录', async t => {
+  const root = await makeFixtureRepo(t);
+  await put(root, 'sample.ts', '@sealed class Box { value!: number }\nconst half = a! / 2;');
+  await put(root, 'sample.cjs', 'with (o) /[/*]/.test(value);');
+  await put(root, 'skills/recruit-board/public/vendor/nested/lib.js', '// third party');
+  const result = scanComments(root);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^PASS: comment ratchet \(0\//);
+  await put(root, 'vendor/ours.js', '// unapproved');
+  assert.match(scanComments(root).stderr, /vendor\/ours\.js:1: unapproved comment/);
+});
+
+test('shell 区分算术、here-string、两类 heredoc 与命令分隔后的注释', async t => {
+  const root = await makeFixtureRepo(t);
+  const valid = [
+    'echo $((1 << 2))', '((n = (n + 1) << 2))', 'cat <<< hello',
+    'cat <<-EOF', '\t# fixture', '\tEOF', 'cat <<MY-EOF', '# fixture', 'MY-EOF',
+    'echo "$#" foo#bar ${arg#prefix} \\#escaped'
+  ];
+  await put(root, 'shell.sh', valid.join('\n'));
+  const result = scanComments(root);
+  assert.equal(result.status, 0, result.stderr);
+  const bad = ['echo ok;', '(echo ok)', 'echo ok|', 'echo ok&', '('].map(s => s + '# unapproved');
+  await put(root, 'shell.sh', [...valid, ...bad].join('\n'));
+  const resultBad = scanComments(root);
+  assert.equal(resultBad.status, 1);
+  for (const i of bad.keys()) assert.ok(resultBad.stderr.includes('shell.sh:' + (valid.length + i + 1) + ':'), resultBad.stderr);
+});
+
+test('YAML 在块标量内保留标题，未加引号的撇号不吞掉注释', async t => {
+  const root = await makeFixtureRepo(t);
+  const lines = [
+    "name: user's guide", 'literal: |', '  # 标题', 'folded: >-', '', '  # 标题',
+    'list: ["a # b", \'it\'\'s # ok\']', "nested: {key: 'quoted # hash'}", '- "# item"'
+  ];
+  await put(root, 'config.yml', lines.join('\n'));
+  const result = scanComments(root);
+  assert.equal(result.status, 0, result.stderr);
+  await put(root, 'config.yml', "name: user's guide # bad\ntext: |\n  # literal\n# bad\nlist:\n  - note: >2-\n      # literal\n    # bad");
+  const bad = scanComments(root);
+  assert.equal(bad.status, 1);
+  assert.match(bad.stderr, /config\.yml:1:/);
+  assert.match(bad.stderr, /config\.yml:4:/);
+  assert.match(bad.stderr, /config\.yml:8:/);
+  assert.doesNotMatch(bad.stderr, /config\.yml:3:/);
+  assert.doesNotMatch(bad.stderr, /config\.yml:7:/);
+});
+
+test('HTML 属性、正文和内联脚本与样式各自识别引号和注释', async t => {
+  const root = await makeFixtureRepo(t);
+  const html = [
+    '<div title="> <!-- text -->">ok</div>',
+    '<script>const u = "https://a/*b*/";</script>',
+    '<style>a{content:"/* text */";background:url("x)y")}</style>'
+  ];
+  await put(root, 'index.html', html.join('\n'));
+  await put(root, 'sheet.css', "a{background:url(foo'bar)}");
+  const result = scanComments(root);
+  assert.equal(result.status, 0, result.stderr);
+  await put(root, 'index.html', [...html, '<p>He said "hi</p><!-- bad -->',
+    '<script type="module">let a; // bad\n</script>', '<STYLE>/* bad */</STYLE>'].join('\n'));
+  await put(root, 'sheet.css', "a{background:url(foo'bar)} /* bad */");
+  const bad = scanComments(root);
+  assert.equal(bad.status, 1);
+  for (const location of ['index.html:4', 'index.html:5', 'index.html:7', 'sheet.css:1']) {
+    assert.ok(bad.stderr.includes(location + ':'), bad.stderr);
+  }
+});
+
+test('版权只在文件头豁免，类型块拒绝自由散文，批准格式与仓库规则一致', async t => {
+  const root = await makeFixtureRepo(t);
+  const file = 'types.mjs';
+  const header = [
+    '#!/usr/bin/env node', '// Copyright: Example', '/* SPDX-License-Identifier: MIT */', '/** @license MIT */',
+    '/**', ' * @template T', ' * @param {T} input', ' *   continuation', ' * @returns {T}', ' */',
+    '// guardrail-allow: test-2|reason: fixture |expires: 2099-12-31| approved: @test',
+    'const example = input => input;'
+  ];
+  await put(root, file, header.join('\n'));
+  const result = scanComments(root);
+  assert.equal(result.status, 0, result.stderr);
+  const invalid = [
+    '// Copyright: unapproved', '/* @license MIT */', '// SPDX-License-Identifier: MIT',
+    '/** prose\n * @param {string} name\n */', '/** @param {string} name\n * prose\n * @return {number}\n */',
+    '/**\n  @param {string} name\n  prose\n */', '/** @ts-check\n * prose\n */',
+    '// guardrail-allow: test-2|reason: fixture |expires: 2099-12-31'
+  ];
+  await put(root, file, [...header, ...invalid].join('\n'));
+  const bad = scanComments(root);
+  assert.equal(bad.status, 1);
+  assert.equal(bad.stderr.match(/unapproved comment/g)?.length, invalid.length, bad.stderr);
+});
+
+test('验收服务拒绝终止或超时时保留清理凭据', async t => {
+  const root = await makeFixtureRepo(t);
+  const file = path.join(root, 'state.json');
+  const logFile = path.join(root, 'server.log');
+  const state = JSON.stringify({ pid: 123, logFile });
+  await writeFile(file, state);
+  await writeFile(logFile, 'preserve');
+  for (const denied of [true, false]) {
+    const probe = `
+      let now = 0;
+      Date.now = () => now += 4000;
+      process.kill = (pid, signal) => {
+        if (signal !== 0 && ${denied}) throw Object.assign(new Error('denied'), { code: 'EPERM' });
+        return true;
+      };
+      process.argv = ['node', 'control-board', 'cleanup', '--state', process.argv[1]];
+      await import('./.claude/skills/verify-recruit-board/scripts/control-board.mjs');
+    `;
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', probe, file], { encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, denied ? /denied/ : /server did not stop/);
+    assert.equal(await readFile(file, 'utf8'), state);
+    assert.equal(await readFile(logFile, 'utf8'), 'preserve');
+  }
 });

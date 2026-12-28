@@ -59,7 +59,7 @@ Boss 与猎聘的寻源、查未读和读简历必须通过 `boss` / `liepin` CL
    - **猎聘**：`liepin joblist --json` 拿 ejobId → `liepin search "<词>" --city <城市> --json` + `liepin recommend --json`。
    - 搜索词取自 `role-context.mjs` 输出或 `_internal/<slug>.md` 的 `## 当前搜索词卡片` 有效词（旧表自动取最近 2 轮）。
    - **完成判据**：每个目标岗，boss 与猎聘各自的 search + recommend 两入口都跑过——漏一个渠道或入口 = 没做完。
-     CONTEXT 里若已沉淀"某岗某渠道无效"的结论，可按结论跳过并在日报注明。
+     渠道效果查目标岗热卡「当前搜索词卡片」和寻源冷日志，详见[渠道规则](references/channels.md)。某岗已有明确授权的渠道例外时，按例外执行并在日报注明依据。
 
 4. **硬规则初筛**：严格套 CONTEXT「初筛硬规则」+ 目标岗 `_internal` 的**命脉技能**与**排除信号**。
    判定顺序：硬门槛（年龄/学历/地点）→ 命脉对口 → 排除信号 → 评级（⭐~⭐⭐⭐，命脉强 = ⭐⭐⭐）。

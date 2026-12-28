@@ -674,7 +674,6 @@ export function runSummary(run) {
 }
 
 /**
- * Node 与原生适配器只提交这些固定源的读取结果；纯模型不接触文件系统。
  * @param {{workspace:string, generatedAt:string, ledger:object, context:object, runFiles:object, config?:object}} input
  * @param {BoardSnapshot|null} previous
  * @returns {BoardSnapshot}

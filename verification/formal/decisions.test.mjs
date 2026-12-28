@@ -16,7 +16,6 @@ const source = { runId: 'formal-decision-source' };
 const registration = { identity: { subjectKey: '虚构候选甲', questionKey: '虚构地点要求', scope: '仅本次虚构核验' }, title: '虚构事项：核实工作地点', source, expectedRevision: 0, requestId: 'formal-register' };
 const evidence = (id, client, expectedRevision) => ({ id, expectedRevision, requestId: `formal-evidence-${client}`, source, evidence: `虚构客户端 ${client} 的核实依据` });
 
-// 两种提交顺序均真实执行；旧读者拒绝后须重读，旧回执不能回滚更新。
 test('纯域转换：expectedRevision 阻止旧写，requestId 重放不增加修订或回滚依据', () => {
   for (const [first, second] of [['A', 'B'], ['B', 'A']]) {
     let { item } = applyDecision(null, 'register', registration, now);

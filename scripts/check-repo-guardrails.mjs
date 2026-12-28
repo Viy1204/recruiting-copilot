@@ -6,9 +6,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const defaultRepoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-// Existing scripts frozen prior to workspace-io.mjs (most are SHA-256 locked by verification/formal).
-// Any new script under skills/recruit-board/scripts/ or already-migrated script (ledger.mjs,
-// role-context.mjs, workspace.mjs) MUST use ./workspace-io.mjs instead of raw fs/TextDecoder IO.
 const LEGACY_IO_SCRIPTS = new Set([
   'workspace-io.mjs',
   'actions.mjs',
@@ -50,8 +47,7 @@ const FORBIDDEN_ROOT_WORKSPACE_ENTRIES = [
   'runtime'
 ];
 
-const EXCEPTION_PREFIX_RE = /\/\/\s*guardrail-allow:\s*(.+)$/;
-const EXCEPTION_FULL_RE = /^([a-z0-9-]+)\s*\|\s*reason:\s*([^|]+?)\s*\|\s*expires:\s*(\d{4}-\d{2}-\d{2})\s*\|\s*approved:\s*(@[A-Za-z0-9_-]+)\s*$/;
+export const GUARDRAIL_ALLOW_RE = /^\/\/\s*guardrail-allow:\s*([a-z0-9-]+)\s*\|\s*reason:\s*([^|\s][^|]*?)\s*\|\s*expires:\s*(\d{4}-\d{2}-\d{2})\s*\|\s*approved:\s*(@[A-Za-z0-9_-]+)\s*$/;
 
 function toPosix(relPath) {
   return relPath.split(path.sep).join('/');
@@ -72,9 +68,9 @@ function walkFiles(dir, predicate, results = []) {
 }
 
 function checkInlineException(line, ruleId, relFile, lineNo, today, violations) {
-  const match = EXCEPTION_PREFIX_RE.exec(line);
-  if (!match) return false;
-  const parsed = EXCEPTION_FULL_RE.exec(match[1].trim());
+  const start = line.search(/\/\/\s*guardrail-allow:/);
+  if (start < 0) return false;
+  const parsed = GUARDRAIL_ALLOW_RE.exec(line.slice(start));
   if (!parsed) {
     violations.push({
       rule: 'guardrail-exception-malformed',
@@ -408,6 +404,9 @@ function checkSkillDocs(root, violations) {
         });
         if (quota || unsafe) report('search-safety-contract', file, 'Respect Liepin limits. Bind indexed search to snapshot and greeting to job.', i + 1);
       }
+      if (file.endsWith('recruit-daily/SKILL.md') && /CONTEXT.*沉淀.*渠道无效/.test(text)) {
+        report('channel-history-destination', file, 'Consult the role card and sourcing log for channel history.');
+      }
       if (file.endsWith('recruit-daily/references/channels.md')
         && (!['冷日志', '热卡', '明确授权'].every(word => text.includes(word)) || /岗位表(?:的)?备注|沉淀在.{0,6}已对齐决策/.test(text))) {
         report('channel-history-destination', file, 'Use cold logs and role cards. Change active standards only with explicit authorization.');
@@ -532,7 +531,6 @@ function checkFormalCoverageSha256(root, violations) {
 }
 
 /**
- * Runs all deterministic repo guardrail checks against `root`.
  * @param {string} [root]
  * @param {{ today?: string }} [options]
  */

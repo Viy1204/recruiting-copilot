@@ -1,7 +1,4 @@
 ------------------------------ MODULE Mirror ------------------------------
-\* lib/index.js:409-423 为熔断与解除；:746 为贴合入口；:910 为自愈入口。
-\* 无贴合需求分支 :755、761 的两条 CDP 写入以 await 分开。
-\* 等待期间可收到风险事件；首条返回后重新检查，熔断就结束该次还原。
 VARIABLES risk, firstRisk, eligible, lastAttempt, attemptRisk, fitPhase, writeRisk
 vars == <<risk, firstRisk, eligible, lastAttempt, attemptRisk, fitPhase, writeRisk>>
 URLs == {"verification", "restriction"}

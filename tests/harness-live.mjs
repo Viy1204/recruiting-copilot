@@ -1,9 +1,3 @@
-/**
- * 本地联调 harness：不起 DSH，直接把 host 插件挂到一个裸 http 服务上，
- * 用来验证 screencast 推流 / MJPEG / 输入派发 / control 动作是否真的通。
- *
- *   node tests/harness-live.mjs [port]
- */
 import http from "node:http";
 import { apply } from "../lib/index.js";
 

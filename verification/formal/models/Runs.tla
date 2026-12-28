@@ -1,11 +1,6 @@
 ------------------------------ MODULE Runs ------------------------------
 EXTENDS Naturals, Sequences
 
-\* 来源：skills/recruit-board/model.mjs createRun:316、validateRun:331、
-\* transitionRun:394；scripts/progress.mjs recordProgress:21。
-\* 一个纯 transitionRun 调用是一步；不把 run 文件、事项目录合为事务。
-\* 固定两项代表步骤，其余步骤在契约测试中用公开入口跳过。
-\* 不假定步骤顺序，也不要求 summary 先于 complete。
 Steps == 1..2
 RunStates == {"running", "waiting", "completed", "failed", "cancelled"}
 StepStates == {"pending", "running", "completed", "skipped", "failed"}
@@ -20,7 +15,6 @@ Init == /\ status = "running"
 Live == status \in {"running", "waiting"}
 Settled(value) == \A i \in Steps : value[i] \in {"completed", "skipped"}
 
-\* sealed 是观察量：首次结束时记住投影，不是产品中的额外锁。
 Seal(nextStatus, nextSteps) ==
   /\ status' = nextStatus
   /\ steps' = nextSteps
@@ -83,7 +77,6 @@ TypeOK == /\ status \in RunStates
           /\ steps \in [Steps -> StepStates]
           /\ sealed \in [ended : BOOLEAN, status : RunStates, steps : [Steps -> StepStates]]
 
-\* 同一个用户承诺：结束结果可信，既不能假完成，也不能事后改写。
 RunFinalizationIsTrustworthy ==
   /\ (status = "completed" => Settled(steps))
   /\ (sealed.ended => <<status, steps>> = <<sealed.status, sealed.steps>>)
