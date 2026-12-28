@@ -6,9 +6,9 @@
 |---|---|---|---|---|---|
 | **Boss 人才库全国搜索** | `boss search <词>`（不传 `--job` 即「不限职位」） | 姓名(打码)、年龄、年限、学历、薪资、期望城市、经历(公司)、院校、摘要 | 是 | 无列表限、第一页约15条 | **目标公司直挖 + 深挖主力**（命中多、相关度高） |
 | Boss 按岗 recommend | `boss recommend <岗>` | 姓名(不打码)、年龄、年限、学历、薪资、期望、优势 | 否 | 无限、按岗池 | 办公城市本地"可直招层"画像 |
-| Boss 在线简历 | `boss preview <姓名>`（须先在搜索/推荐页加载列表） | 完整在线简历全文 | — | **每日查看限次** | 深挖补充（省着用） |
-| 猎聘搜索 | `liepin search "<词>" --json` | name/age/degree/company/school/experience/salary/resume_id/city | 否 | 无限、第一页20条 | 看分布统计（字段最全） |
-| 猎聘简历 | `liepin resume <rid>` | 完整履历/项目/工作经历 | — | 无明确限次 | **深挖主力**（无限次） |
+| Boss 在线简历 | 搜索池 `0.8.14+` 用 `boss preview --index <序号> --snapshot-ref <引用>`，推荐池用 `boss preview <姓名>` | 完整在线简历全文 | — | **每日查看限次** | 深挖补充（省着用） |
+| 猎聘搜索 | `liepin search "<词>" --json` | name/age/degree/company/school/experience/salary/resume_id/city | 否 | 第一页约 20 条，每批最多 15 次，之后停 ≥5 分钟 | 看分布统计（字段最全） |
+| 猎聘简历 | `liepin resume <rid>` | 完整履历/项目/工作经历 | — | 只查过筛者，触及浏览上限立即停止，不重试、不探活 | **深挖主力**（[限速及人工恢复规则](../../recruit-daily/references/channels.md)） |
 
 ## 关键坑（都踩过）
 
@@ -18,7 +18,7 @@
    mapping 做切片可以直接用 `--city` / `--degree-range` / `--exp-range` / `--school` 等参数，
    不必搜出一大堆再人工筛（取值见 `boss help`）。
 2. **Boss 打码名跨轮重排**：每次 `boss search` 结果重新排序，序号跨调用漂移，同姓打码名（"陈**"）会指向完全不同的人。**要联系具体某人，必须当轮重载搜索 + 按特征认卡 + 核对经历**，不能记住序号或照名字打。
-3. **搜索池要打招呼用 `boss greet --index <序号> --job "<拟联系岗位的唯一关键词>"`**（先 `boss search` 加载列表，序号仅当轮有效）。
+3. **搜索池要打招呼用 `boss greet --index <序号> --snapshot-ref <引用> --job "<拟联系岗位的唯一关键词>"`**（先 `boss search` 加载列表，`0.8.14+` 预览与打招呼须原样使用当轮同一行的序号和引用，快照不符停手重搜。`0.8.13` 及以下无快照参数）。
    消耗开聊权益或畅聊卡且不可撤回。结果判定、VIP 推广层与未识别弹层处理、`--dry-run` 边界、未确认不补发等规则，
    统一见 [`Boss 开聊结果核验`](../../recruit-daily/references/channels.md#boss-开聊结果核验)。
    搜索岗位核对：传 `--job` 核对指定岗位，不传核对「不限职位」；输出头不对就重跑。搜索池不能只靠打码姓名认人，须结合当前卡片履历核对身份。

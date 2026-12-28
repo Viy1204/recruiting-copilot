@@ -90,7 +90,6 @@
 所以从 `v0.9.0` 起，系统把「当前生效的热状态」和「只追加的冷留痕」物理分开（详见 [ADR 0007](adr/0007-state-log-separation-and-deterministic-workspace-cli.md)）：
 - **`CONTEXT.md` 保持薄入口**：只留通用硬规则、术语与七列岗位总表（含不可变代理键 `role_id`、纯枚举状态和路径指针）。修改规则时先追加记录到 `docs/CHANGELOG.md`，再原地覆写当前条款，不再堆叠历史覆盖记录。
 - **单岗笔记拆热卡与冷流水**：`01-jd/_internal/<slug>.md` 只保留当前标准和一张「当前搜索词卡片」，每轮寻源明细追加到 `01-jd/_internal/logs/<slug>-sourcing-log.md`（日常不整读）。进入单岗任务时通过 `role-context.mjs` 只拉取目标岗上下文。
-- **用确定性脚本替代模型手改**：岗位开关走 `roles.mjs`，台账查重与写入走 `ledger.mjs`（保留 9 列 CSV 与原 `candidateId`，写入边界强制 `role_id`、标准状态枚举、跨别名去重与终态拦截），老工作区升级和体检走 `workspace.mjs`（幂等 `migrate` 与 `validate`）。不同能力的 AI 模型只需调窄接口做业务判断，不再手拼表格和 CSV。
 
 ## 三、防着 AI 自己偷懒
 

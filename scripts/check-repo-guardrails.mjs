@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { checkHostParity } from './check-skill-parity.mjs';
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -97,51 +98,52 @@ function checkInlineException(line, ruleId, relFile, lineNo, today, violations) 
   return true;
 }
 
-function checkRawSymlinkInTests(root, today, violations) {
-  const testDir = path.join(root, 'tests');
-  const files = walkFiles(testDir, (full, name) => name.endsWith('.mjs'));
-  for (const file of files) {
+function checkFilesystemUse(root, today, violations, tests) {
+  const dir = path.join(root, tests ? 'tests' : 'skills/recruit-board/scripts');
+  const rule = tests ? 'no-raw-symlink-in-tests' : 'no-adhoc-workspace-io';
+  const methods = tests ? 'symlink' : 'lstat|realpath|readFile';
+  const message = tests
+    ? 'Use linkDir / tryLinkFile from tests/helpers/symlink.mjs instead of raw symlink().'
+    : 'Use the safe file and decoding helpers in workspace-io.mjs.';
+  for (const file of walkFiles(dir, (_, name) => /\.(?:mjs|cjs|js)$/.test(name))) {
+    const local = toPosix(path.relative(dir, file));
+    if (tests ? local === 'helpers/symlink.mjs' : LEGACY_IO_SCRIPTS.has(local)) continue;
     const rel = toPosix(path.relative(root, file));
-    if (rel === 'tests/helpers/symlink.mjs') continue;
-    const lines = readFileSync(file, 'utf8').split(/\r?\n/);
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      const hasImport = /^\s*import\s*\{[^}]*\bsymlink\b[^}]*\}\s*from\s*['"]node:fs(?:\/promises)?['"]/.test(line);
-      const hasCall = /\b(?:fs\.)?symlink\s*\(/.test(line) && !/^\s*(?:\/\/|\*)/.test(line) && !/['"`][^'"`]*\bsymlink\s*\(/.test(line);
-      if (!hasImport && !hasCall) continue;
-      if (checkInlineException(line, 'no-raw-symlink-in-tests', rel, i + 1, today, violations)) continue;
-      violations.push({
-        rule: 'no-raw-symlink-in-tests',
-        file: rel,
-        line: i + 1,
-        message: 'Raw symlink() in tests breaks Windows without elevated privileges. Import { linkDir, tryLinkFile } from "./helpers/symlink.mjs" instead.'
-      });
+    const source = readFileSync(file, 'utf8');
+    const lines = source.split(/\r?\n/);
+    const reported = new Set();
+    const mark = (index, id = rule) => {
+      const line = source.slice(0, index).split('\n').length;
+      if (reported.has(id + line)) return;
+      reported.add(id + line);
+      if (checkInlineException(lines[line - 1], id, rel, line, today, violations)) return;
+      violations.push({ rule: id, file: rel, line, message: id === rule ? message : 'Do not resolve paths outside the workspace.' });
+    };
+    const code = source.replace(/'[^'\n]*'|"[^"\n]*"|`[^`]*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
+      token => token.startsWith('/') ? token.replace(/[^\n]/g, ' ') : token);
+    const namespaces = new Set();
+    const forbidden = new RegExp('\\b(?:' + methods + ')(?:Sync)?\\b');
+    const imports = /^\s*import\s*([^;'"]+?)\s*from\s*['"](?:node:)?fs(?:\/promises)?['"]/gm;
+    const requires = /(?:const|let|var)\s+([\w$]+|\{[^}]+\})\s*=\s*(?:await\s+)?(?:import|require)\(\s*['"](?:node:)?fs(?:\/promises)?['"]\s*\)/g;
+    for (const match of [...code.matchAll(imports), ...code.matchAll(requires)]) {
+      const clause = match[1];
+      const bad = forbidden.exec(clause);
+      if (bad) mark(match.index + match[0].indexOf(clause) + bad.index);
+      const name = /^([\w$]+)/.exec(clause);
+      if (name) namespaces.add(name[1]);
+      for (const [, alias] of clause.matchAll(/(?:\*\s+as|\bpromises\s*(?:as|:))\s*([\w$]+)/g)) namespaces.add(alias);
+      if (/\bpromises\b/.test(clause)) namespaces.add('promises');
     }
-  }
-}
-
-function checkAdhocWorkspaceIo(root, today, violations) {
-  const scriptsDir = path.join(root, 'skills', 'recruit-board', 'scripts');
-  if (!existsSync(scriptsDir)) return;
-  for (const entry of readdirSync(scriptsDir, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith('.mjs')) continue;
-    if (LEGACY_IO_SCRIPTS.has(entry.name)) continue;
-    const file = path.join(scriptsDir, entry.name);
-    const rel = toPosix(path.relative(root, file));
-    const lines = readFileSync(file, 'utf8').split(/\r?\n/);
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      if (/^\s*(?:\/\/|\*)/.test(line)) continue;
-      const badFsImport = /import\s*\{[^}]*\b(lstat|realpath|readFile)\b[^}]*\}\s*from\s*['"]node:fs(?:\/promises)?['"]/.test(line);
-      const badDecoder = /\bnew\s+TextDecoder\s*\(/.test(line);
-      if (!badFsImport && !badDecoder) continue;
-      if (checkInlineException(line, 'no-adhoc-workspace-io', rel, i + 1, today, violations)) continue;
-      violations.push({
-        rule: 'no-adhoc-workspace-io',
-        file: rel,
-        line: i + 1,
-        message: 'Do not hand-roll workspace lstat/realpath/readFile/TextDecoder in recruit-board scripts. Use readSafeWorkspaceFile, ensureSafeDirectory, readWorkspaceInputJSON, or decodeTextWithMeta from "./workspace-io.mjs".'
-      });
+    const members = new RegExp('\\b([\\w$]+)(?:\\s*\\.\\s*promises)?\\s*(?:\\.\\s*|\\[\\s*["\\x27])(?:' + methods + ')(?:Sync)?\\b', 'g');
+    for (const match of code.matchAll(members)) {
+      if (namespaces.has(match[1])) mark(match.index);
+    }
+    const calls = tests ? /\bsymlink(?:Sync)?\s*\(/g : /\bnew\s+TextDecoder\s*\(/g;
+    const withoutStrings = code.replace(/(['"`])(?:\\.|(?!\1)[^\\])*?\1/g, token => ' '.repeat(token.length));
+    for (const match of withoutStrings.matchAll(calls)) mark(match.index);
+    if (!tests) {
+      const escape = /\bpath\.(?:resolve|join)\s*\([^)]*,\s*['"`](?:\.\.(?:[\\/'"`])|[\\/]|[a-z]:[\\/])/gi;
+      for (const match of code.matchAll(escape)) mark(match.index, 'workspace-path-isolation');
     }
   }
 }
@@ -149,7 +151,7 @@ function checkAdhocWorkspaceIo(root, today, violations) {
 function checkRogueLockFiles(root, today, violations) {
   const boardDir = path.join(root, 'skills', 'recruit-board');
   const files = walkFiles(boardDir, (full, name) => name.endsWith('.mjs'));
-  const lockTokenRe = /(?:^|[/\\\s'"`])([A-Za-z0-9_${}.-]+\.lock)(?=$|[\s'"`,;)])/g;
+  const lockTokenRe = /(?:^|[/\\\s'"`])([^/\\\s'"`]*\.lock)(?=$|[/\\\s'"`,;)\]}])/g;
   for (const file of files) {
     const rel = toPosix(path.relative(root, file));
     const lines = readFileSync(file, 'utf8').split(/\r?\n/);
@@ -158,7 +160,9 @@ function checkRogueLockFiles(root, today, violations) {
       if (/^\s*(?:\/\/|\*)/.test(line)) continue;
       for (const match of line.matchAll(lockTokenRe)) {
         const lockName = match[1];
-        if (REGISTERED_LOCK_LITERALS.has(lockName)) continue;
+        if (REGISTERED_LOCK_LITERALS.has(lockName) && (!lockName.startsWith('$')
+          || (rel === 'skills/recruit-board/scripts/progress.mjs' && lockName === '${id}.lock')
+          || (rel === 'skills/recruit-board/scripts/storage.mjs' && lockName === '${key}.lock'))) continue;
         if (checkInlineException(line, 'no-rogue-lock-files', rel, i + 1, today, violations)) continue;
         violations.push({
           rule: 'no-rogue-lock-files',
@@ -320,7 +324,8 @@ function checkMarkdownRelativeLinks(root, violations) {
         const cleanTarget = target.split('#')[0].split('?')[0];
         if (!cleanTarget || /[<>]/.test(cleanTarget)) continue;
         if (skillScopedOnly && !/^(?:references|scripts|templates|\.\.)\//.test(cleanTarget)) continue;
-        const resolved = path.resolve(path.dirname(file), cleanTarget);
+        const resolved = repoPath(root, path.resolve(path.dirname(file), cleanTarget), violations, relFile);
+        if (!resolved) continue;
         if (!existsSync(resolved)) {
           violations.push({
             rule: 'markdown-local-links-exist',
@@ -337,17 +342,171 @@ function checkMarkdownRelativeLinks(root, violations) {
   for (const file of skillDocs) validateFile(file, true);
 }
 
+function checkSkillDocs(root, violations) {
+  const guide = '.claude/skills/verify/SKILL.md';
+  const runner = 'node .claude/skills/verify/scripts/verify-offline.mjs';
+  const features = '.claude/skills/verify-recruit-board/features';
+  const read = file => readFileSync(path.join(root, file), 'utf8').replaceAll('\r\n', '\n');
+  const report = (rule, file, message, line = 1) => violations.push({ rule, file, line, message });
+  for (const file of ['AGENTS.md', guide]) {
+    if (!existsSync(path.join(root, file))) continue;
+    const text = read(file);
+    if (!text.includes(runner + ' check') || /npm\s+(?:run\s+check|test)\b|node\s+scripts\/check-all\.mjs/.test(text)
+      || (file === guide && (!text.includes(runner + ' --list-steps') || !/node-check.{0,16}子集/.test(text)
+        || /\b\d\d[a-z]?-(?:neg-|doctor|host-|ledger-|wsl-|cycle-)|\d+\s*(?:fault-injection|个?负例)/i.test(text)))) {
+      report('offline-verification-guide', file, 'Use isolated check and --list-steps. Do not duplicate run IDs or counts.');
+    }
+  }
+  const hosts = 'skills/recruit-board/references/hosts.md';
+  if (existsSync(path.join(root, hosts))) {
+    const samples = [...read(hosts).matchAll(/```json\n([^`]*)```/g)].map(match => JSON.parse(match[1]));
+    const health = samples.find(item => item.service === 'recruiting-board' && !item.event);
+    if (!health?.capabilities?.includes('web-decisions')) {
+      report('board-health-example', hosts, 'The health response must advertise web-decisions.');
+    }
+  }
+  const ledger = 'skills/recruit-daily/references/ledger-and-report.md';
+  if (existsSync(path.join(root, ledger))) {
+    const rule = read(ledger).split('\n').find(line => line.includes('**序号**'));
+    if (!rule || !/有效序号.*最大值加 1/.test(rule) || /末行/.test(rule)) {
+      report('ledger-sequence-guide', ledger, 'Allocate after the highest valid sequence number.');
+    }
+  }
+  const dir = path.join(root, features);
+  if (existsSync(dir)) {
+    const index = features + '/README.md';
+    const links = new Set([...read(index).matchAll(/\]\(\.\/([^/)]+\.md)\)/g)].map(m => m[1]));
+    for (const name of readdirSync(dir).filter(n => n.endsWith('.md') && n !== 'README.md')) {
+      const file = features + '/' + name;
+      const text = read(file);
+      const headings = [...text.matchAll(/^## (.*)$/gm)].map(m => m[1]);
+      if (!links.delete(name) || !/^# .+\n\n\S/.test(text)
+        || headings.join('|') !== 'Sub-features|How to get to it (user POV)|Driving it with control-board.mjs|Gotchas'
+        || !/## Driving it with control-board\.mjs\s+Preconditions:[\s\S]+^- \*\*.+\*\*/m.test(text)) {
+        report('board-verification-map', file, 'Index feature, describe behavior, entry points, labeled steps, preconditions and gotchas.');
+      }
+    }
+    for (const missing of links) report('board-verification-map', index, 'Missing feature ' + missing);
+  }
+  for (const skill of ['recruit-daily', 'market-talent-mapping']) {
+    for (const full of walkFiles(path.join(root, 'skills', skill), (_, name) => name.endsWith('.md'))) {
+      const file = toPosix(path.relative(root, full));
+      const text = read(file);
+      for (const [i, line] of text.split('\n').entries()) {
+        const quota = /猎聘|liepin/i.test(line) && /无(?:明确)?(?:查看|浏览)?上?限|(?:查看|浏览)不限|不限(?:次|量|制)|没[有]?(?:查看|浏览)上限/.test(line);
+        const unsafe = [...line.matchAll(/\bboss\s+(greet|preview)\s+([^\x60\n|]+)/g)].some(match => {
+          const [, op, args] = match;
+          if (!args.includes('--index')) {
+            if (args.includes('--snapshot-ref')) return true;
+            const prefix = line.slice(0, match.index);
+            const recommendation = /推荐(?:池|页)[^搜索|]*\|?\s*\x60?$/.test(prefix);
+            const separatePreview = op === 'preview' && /搜索池.*boss preview --index/.test(line.slice(match.index));
+            return !recommendation && !separatePreview && (/搜索/.test(line) || skill === 'market-talent-mapping');
+          }
+          return !/--index\s+(?!-)\S+/.test(args) || !/--snapshot-ref\s+(?!-)\S+/.test(args)
+            || (op === 'greet' && !/--job\s+(?!-)\S+/.test(args));
+        });
+        if (quota || unsafe) report('search-safety-contract', file, 'Respect Liepin limits. Bind indexed search to snapshot and greeting to job.', i + 1);
+      }
+      if (file.endsWith('recruit-daily/references/channels.md')
+        && (!['冷日志', '热卡', '明确授权'].every(word => text.includes(word)) || /岗位表(?:的)?备注|沉淀在.{0,6}已对齐决策/.test(text))) {
+        report('channel-history-destination', file, 'Use cold logs and role cards. Change active standards only with explicit authorization.');
+      }
+    }
+  }
+}
+
+function repoPath(root, relative, violations, file) {
+  const resolved = path.resolve(root, relative);
+  const rel = path.relative(root, resolved);
+  let current = root;
+  if (!path.isAbsolute(rel) && !/^\.\.(?:[\\/]|$)/.test(rel)
+    && !rel.split(path.sep).some(part => {
+      current = path.join(current, part);
+      return lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink();
+    })) return resolved;
+  violations.push({ rule: 'repo-path-isolation', file, line: 1, message: 'Path escapes repository or crosses link: ' + relative });
+  return null;
+}
+
+function checkFormalDocs(root, manifest, violations) {
+  const dir = '.claude/skills';
+  const pages = existsSync(path.join(root, dir))
+    ? readdirSync(path.join(root, dir)).filter(name => name.startsWith('verify-recruit-') && name !== 'verify-recruit-board') : [];
+  const keys = Object.keys(manifest.subsystems);
+  const report = (file, message, line = 1) => violations.push({ rule: 'formal-skill-contract', file, line, message });
+  const checkLocations = (file, text) => {
+    for (const [i, line] of text.split(/\r?\n/).entries()) {
+      if (/\b[0-9a-f]{40}\b|(?:基线|提交|commit|syncCommit)[^\n]{0,25}\b[0-9a-f]{7,39}\b|\.m?js(?::\d+|#L\d+)|`[\w.]+`[（(]\d+|`:\d+`|第\s*\d+\s*行|\bL\d+(?:-L?\d+)?\b/i.test(line)) {
+        report(file, 'Use coverage.json and exported symbols, not commit IDs or source line numbers.', i + 1);
+      }
+    }
+  };
+  const overview = 'docs/verification/state-machines.md';
+  if (existsSync(path.join(root, overview))) {
+    const text = readFileSync(path.join(root, overview), 'utf8');
+    checkLocations(overview, text);
+    for (const [, key] of text.matchAll(/verify-recruit-([\w-]+)\/SKILL\.md/g)) {
+      if (!keys.includes(key)) report(overview, 'Unknown subsystem ' + key);
+    }
+  }
+  for (const key of new Set([...keys, ...pages.map(name => name.slice('verify-recruit-'.length))])) {
+    const file = dir + '/verify-recruit-' + key + '/SKILL.md';
+    const area = manifest.subsystems[key];
+    if (!area?.contract && !pages.length && !existsSync(path.join(root, '.git'))) continue;
+    const page = repoPath(root, file, violations, file);
+    if (!page || !existsSync(page) || !area?.contract) {
+      report(file, 'Missing skill, subsystem or contract: ' + key);
+      continue;
+    }
+    const text = readFileSync(page, 'utf8');
+    checkLocations(file, text);
+    const contract = repoPath(path.join(root, 'verification/formal'), area.contract, violations, file);
+    const references = [...text.matchAll(/`([^`\s]+\.m?js)#([\w$]+)`/g)];
+    const commands = [...text.matchAll(/verify-state-machines\.mjs\s+([\w-]+)\s+--mutations/g)];
+    if (!text.includes('verification/formal/coverage.json') || !text.includes('`subsystems.' + key + '`')
+      || !text.includes('`contract`') || area.contract !== key + '.test.mjs' || !contract || !statSync(contract, { throwIfNoEntry: false })?.isFile()
+      || !references.length || !commands.length || commands.some(m => m[1] !== key)) {
+      report(file, 'Reference coverage.json, subsystems.' + key + ', contract, source#export and the matching mutation command.');
+    }
+    for (const [, src, name] of references) {
+      const full = repoPath(root, src, violations, file);
+      const symbol = new RegExp('^export\\s+(?:async\\s+)?(?:function|class|const|let|var)\\s+' + name + '\\b', 'm');
+      if (!full || !area.sources?.some(item => item.path === src) || !existsSync(full) || !symbol.test(readFileSync(full, 'utf8'))) {
+        report(file, 'Missing covered export: ' + src + '#' + name);
+      }
+    }
+  }
+}
+
 function checkFormalCoverageSha256(root, violations) {
   const formalDir = path.join(root, 'verification', 'formal');
-  const manifestPath = path.join(formalDir, 'coverage.json');
-  if (!existsSync(manifestPath)) return;
+  const manifestPath = repoPath(root, 'verification/formal/coverage.json', violations, 'verification/formal/coverage.json');
+  if (!manifestPath) return;
+  if (!existsSync(manifestPath)) {
+    const dir = path.join(root, '.claude/skills');
+    if (existsSync(dir) && readdirSync(dir).some(name => name.startsWith('verify-recruit-') && name !== 'verify-recruit-board')) {
+      violations.push({ rule: 'formal-skill-contract', file: 'verification/formal/coverage.json', line: 1, message: 'Missing coverage manifest' });
+    }
+    return;
+  }
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   for (const [subsystem, record] of Object.entries(manifest.subsystems ?? {})) {
-    const area = typeof record === 'string'
-      ? JSON.parse(readFileSync(path.join(formalDir, record), 'utf8'))
-      : record;
+    const fragment = typeof record === 'string' ? repoPath(formalDir, record, violations, 'verification/formal/coverage.json') : null;
+    if (typeof record === 'string' && !fragment) {
+      delete manifest.subsystems[subsystem];
+      continue;
+    }
+    if (fragment && !statSync(fragment, { throwIfNoEntry: false })?.isFile()) {
+      violations.push({ rule: 'formal-skill-contract', file: 'verification/formal/coverage.json', line: 1, message: 'Missing coverage fragment ' + record });
+      delete manifest.subsystems[subsystem];
+      continue;
+    }
+    const area = fragment ? JSON.parse(readFileSync(fragment, 'utf8')) : record;
+    manifest.subsystems[subsystem] = area;
     for (const source of area.sources ?? []) {
-      const full = path.join(root, source.path);
+      const full = repoPath(root, source.path, violations, 'verification/formal/coverage.json');
+      if (!full) continue;
       if (!existsSync(full) || !statSync(full).isFile()) {
         violations.push({
           rule: 'formal-coverage-sha256-sync',
@@ -369,6 +528,7 @@ function checkFormalCoverageSha256(root, violations) {
       }
     }
   }
+  checkFormalDocs(root, manifest, violations);
 }
 
 /**
@@ -378,8 +538,18 @@ function checkFormalCoverageSha256(root, violations) {
  */
 export function checkRepoGuardrails(root = defaultRepoRoot, { today = new Date().toISOString().slice(0, 10) } = {}) {
   const violations = [];
-  checkRawSymlinkInTests(root, today, violations);
-  checkAdhocWorkspaceIo(root, today, violations);
+  for (const dir of ['tests', 'docs', '.claude/skills', 'skills', 'skills/recruit-board/scripts', 'verification/formal']) {
+    repoPath(root, dir, violations, dir);
+  }
+  if (violations.length) return { ok: false, violations };
+  checkFilesystemUse(root, today, violations, true);
+  checkFilesystemUse(root, today, violations, false);
+  checkSkillDocs(root, violations);
+  if (existsSync(path.join(root, '.git')) || existsSync(path.join(root, 'commands'))) {
+    for (const issue of checkHostParity(root).issues) {
+      violations.push({ rule: 'host-skill-parity', file: issue.file, line: 1, message: issue.code + ': ' + issue.message });
+    }
+  }
   checkRogueLockFiles(root, today, violations);
   checkDuplicateRoleTableParsers(root, today, violations);
   checkRejectedDualSource(root, today, violations);

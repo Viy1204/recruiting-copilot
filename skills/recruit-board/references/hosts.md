@@ -60,7 +60,7 @@ node "<board>/scripts/server.mjs" --workspace "<workspace>" --port 0
 `GET /api/health` 返回服务身份及绑定工作区，connect 按此契约确认兼容性。
 
 ```json
-{"service":"recruiting-board","schemaVersion":1,"capabilities":["snapshot","run-results","run-activity","workspace-overview","run-highlights"],"workspaceKey":"<工作区键>"}
+{"service":"recruiting-board","schemaVersion":1,"capabilities":["snapshot","run-results","run-activity","workspace-overview","run-highlights","web-decisions"],"workspaceKey":"<工作区键>"}
 ```
 
 健康检查不要求台账或岗位文件正常。服务健康但源文件缺失、非法或陈旧时，由 UI 展示 source 错误；不要通过重启服务掩盖数据问题。服务仅监听 loopback，不承诺跨机访问、24 小时守护或自动重启。生命周期交给宿主或用户可管理的前台终端；不偷偷 daemon、改 settings 或安装工具。

@@ -22,8 +22,6 @@ All lifecycle, doctor, HTTP, and CLI operations go through the executable Node h
 node .claude/skills/verify-recruit-board/scripts/control-board.mjs <subcommand> [flags]
 ```
 
-Subcommands: `seed`, `launch`, `doctor`, `http`, `cli`, `cleanup`.
-
 ## Launch
 
 1. Pick an isolated run directory (for example under `os.tmpdir()`, such as `/tmp/verify-rb-$RUN_ID`) and a separate evidence directory (such as `/tmp/verify-rb-evidence-$RUN_ID`) that survives cleanup.
@@ -38,8 +36,6 @@ node .claude/skills/verify-recruit-board/scripts/control-board.mjs seed --worksp
 ```bash
 node .claude/skills/verify-recruit-board/scripts/control-board.mjs launch --workspace <work-dir> --state <state-file>
 ```
-
-Launch prints `{ ok, pid, port, workspace, workspaceKey, url, logFile }`.
 
 ## Doctor
 

@@ -1,9 +1,11 @@
+import { execFileSync } from 'node:child_process';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { linkDir } from './helpers/symlink.mjs';
 import { checkRepoGuardrails } from '../scripts/check-repo-guardrails.mjs';
 
 async function makeFixtureRepo(t) {
@@ -149,4 +151,264 @@ test('行内例外必须携带原因、未过期日期与人类审批人，过�
   const malformed = checkRepoGuardrails(root, { today: '2026-11-27' });
   assert.equal(malformed.ok, false);
   assert.ok(malformed.violations.some(v => v.rule === 'guardrail-exception-malformed'));
+});
+
+async function put(root, file, text) {
+  const full = path.join(root, file);
+  await mkdir(path.dirname(full), { recursive: true });
+  await writeFile(full, text);
+}
+
+function assertRules(root, ...rules) {
+  const { violations } = checkRepoGuardrails(root);
+  assert.deepEqual([...new Set(violations.map(v => v.rule))].sort(), rules.sort(), JSON.stringify(violations));
+}
+
+test('跨行导入、命名空间调用及嵌套脚本不能绕过共享 I/O，注释和其他对象不误伤', async t => {
+  const root = await makeFixtureRepo(t);
+  const file = 'skills/recruit-board/scripts/nested/actions.mjs';
+  await put(root, file, "import { open } from 'node:fs/promises';\n// new TextDecoder()\nother.readFile();");
+  assertRules(root);
+  for (const bad of [
+    "import{readFile}from 'node:fs/promises';",
+    "const { readFile: read } = require('node:fs');",
+    "import file, * as disk from 'node:fs';\nawait disk.promises.readFile(file);",
+    "import {\n readFile as read\n} from 'node:fs/promises';",
+    "import * as disk from 'node:fs';\nawait disk.promises.realpath(file);",
+    "import disk from 'fs/promises';\nawait disk['lstat'](file);",
+    "import { promises as disk } from 'node:fs';\nawait disk.readFile(file);",
+    "import fs from 'node:fs';\nfs.readFileSync(file);",
+    "const disk = await import('node:fs/promises');\nawait disk.readFile(file);"
+  ]) {
+    await put(root, file, bad);
+    assertRules(root, 'no-adhoc-workspace-io');
+  }
+  await put(root, file, '');
+  await put(root, 'tests/nested.mjs', "import {\n symlink as makeLink\n} from 'node:fs/promises';");
+  assertRules(root, 'no-raw-symlink-in-tests');
+});
+
+test('拒绝动态私锁与工作区路径逃逸，保留已注册锁', async t => {
+  const root = await makeFixtureRepo(t);
+  const file = 'skills/recruit-board/scripts/sample.mjs';
+  await put(root, file, "const name = WORKSPACE_LOCK_FILES.ledger; const path = 'ledger.lock';");
+  assertRules(root);
+  for (const bad of ["const name = id + '.lock';", "const file = `locks/${id}.lock`;", "const name = '私有.lock';"]) {
+    await put(root, file, bad);
+    assertRules(root, 'no-rogue-lock-files');
+  }
+  await put(root, file, "const escaped = path.resolve(\n root,\n '../secret');");
+  assertRules(root, 'workspace-path-isolation');
+  await put(root, file, "const escaped = path.join(root, '..', 'secret');");
+  assertRules(root, 'workspace-path-isolation');
+  await put(root, file, "const ok = path.join(root, 'runtime', 'test');");
+  await put(root, 'README.md', '[escape](../outside.md)');
+  assertRules(root, 'repo-path-isolation');
+  const outside = await makeFixtureRepo(t);
+  await linkDir(outside, path.join(root, 'linked'));
+  await put(root, 'README.md', '[escape](linked/README.md)');
+  assertRules(root, 'repo-path-isolation');
+  await put(root, 'README.md', '[ok](docs/adr/0001-init.md)');
+  await put(root, 'verification/formal/coverage.json', JSON.stringify({ subsystems: { demo: '../../outside.json' } }));
+  assertRules(root, 'repo-path-isolation');
+});
+
+test('宿主入口只接受精确相对链接，检查 Git 索引、命令别名、未知项与实体副本', async t => {
+  const root = await makeFixtureRepo(t);
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', windowsHide: true }).trim();
+  git('init', '-q');
+  const skill = 'market-talent-mapping';
+  const command = 'commands/recruit-mapping.md';
+  const text = '读取 `$' + '{CLAUDE_PLUGIN_ROOT}/skills/' + skill + '/SKILL.md`';
+  await put(root, 'skills/' + skill + '/SKILL.md', '# test');
+  await put(root, command, text);
+  const target = '../../skills/' + skill;
+  const id = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd: root, input: target, encoding: 'utf8' }).trim();
+  const index = (file, mode, hash = id) => git('update-index', '--add', '--cacheinfo', mode + ',' + hash + ',' + file);
+  for (const host of ['.agents', '.claude', '.qoder']) {
+    const file = host + '/skills/' + skill;
+    await put(root, file, target);
+    index(file, '120000');
+  }
+  assertRules(root);
+  const thinEntry = '.agents/skills/verify/SKILL.md';
+  await put(root, thinEntry, '# duplicate');
+  assertRules(root, 'host-skill-parity');
+  await put(root, thinEntry, '[verify](../../../.claude/skills/verify/SKILL.md)');
+  assertRules(root);
+  const file = '.agents/skills/' + skill;
+  index(file, '100644');
+  assertRules(root, 'host-skill-parity');
+  index(file, '120000', git('hash-object', '-w', 'README.md'));
+  assertRules(root, 'host-skill-parity');
+  index(file, '120000');
+  await put(root, 'commands/' + skill + '.md', text);
+  assertRules(root, 'host-skill-parity');
+  await rm(path.join(root, 'commands/' + skill + '.md'));
+  await put(root, command, text.replace(skill, 'other'));
+  assertRules(root, 'host-skill-parity');
+  await put(root, command, text);
+  await put(root, '.claude/skills/unlisted', target);
+  assertRules(root, 'host-skill-parity');
+  await rm(path.join(root, '.claude/skills/unlisted'));
+  await put(root, file, '../../skills/other');
+  assertRules(root, 'host-skill-parity');
+  await rm(path.join(root, file));
+  await put(root, file + '/SKILL.md', '# test');
+  assertRules(root, 'host-skill-parity');
+});
+
+test('形式化入口必须绑定真实子系统、合同与导出符号，不手抄行号或提交', async t => {
+  const root = await makeFixtureRepo(t);
+  const src = 'skills/recruit-board/model.mjs';
+  const code = 'export async function load() {}\n// export function phantom() {}';
+  await put(root, src, code);
+  const area = { contract: 'demo.test.mjs', sources: [{ path: src, sha256: createHash('sha256').update(code).digest('hex') }] };
+  await put(root, 'verification/formal/coverage.json', JSON.stringify({ subsystems: { demo: area } }));
+  await put(root, 'verification/formal/demo.test.mjs', 'export {};');
+  const page = '.claude/skills/verify-recruit-demo/SKILL.md';
+  const valid = '`verification/formal/coverage.json` → `subsystems.demo` → `contract`\n入口 `' + src + '#load`\nnode scripts/verify-state-machines.mjs demo --mutations';
+  await put(root, page, valid);
+  assertRules(root);
+  for (const bad of [valid.replace('subsystems.demo', 'subsystems.other'), valid.replace('#load', '#phantom'),
+    valid.replace('demo --', 'other --'), valid + '\n同步基线 `' + 'a'.repeat(40) + '`',
+    valid + '\n`model.mjs` 第 42 行', valid + '\n`model.mjs:42`', valid + '\n`load`（123）', valid.replace('`contract`', '`noContract`')]) {
+    await put(root, page, bad);
+    assertRules(root, 'formal-skill-contract');
+  }
+  await put(root, page, valid);
+  await put(root, 'docs/verification/state-machines.md', 'syncCommit: abcdef123456');
+  assertRules(root, 'formal-skill-contract');
+  await put(root, 'docs/verification/state-machines.md', '历史记录请查归档');
+  await put(root, 'verification/formal/other.test.mjs', 'export {};');
+  await put(root, 'verification/formal/coverage.json', JSON.stringify({ subsystems: { demo: { ...area, contract: 'other.test.mjs' } } }));
+  assertRules(root, 'formal-skill-contract');
+  await put(root, 'verification/formal/coverage.json', JSON.stringify({ subsystems: { demo: area } }));
+  await rm(path.join(root, 'verification/formal/demo.test.mjs'));
+  assertRules(root, 'formal-skill-contract');
+});
+
+test('搜寻指引必须绑定快照和岗位，保留猎聘限额与渠道结论落点', async t => {
+  const root = await makeFixtureRepo(t);
+  const safe = '`boss greet --index <序号> --snapshot-ref <引用> --job <岗位>`\n`boss preview --index <序号> --snapshot-ref <引用>`\n猎聘简历达到每日简历浏览上限立即停手';
+  for (const skill of ['recruit-daily', 'market-talent-mapping']) {
+    const file = 'skills/' + skill + '/SKILL.md';
+    await put(root, file, safe);
+    assertRules(root);
+    for (const bad of [safe.replace('--snapshot-ref <引用> ', ''), safe.replace(' --job <岗位>', ''),
+      safe.replace('preview --index <序号> --snapshot-ref <引用>', 'preview --index <序号>'),
+      safe.replace('--snapshot-ref <引用>', '--snapshot-ref'), '猎聘简历无明确限次',
+      '`liepin resume <rid>`（无查看限）', '猎聘简历不限次', '猎聘无查看上限', '猎聘简历查看不限', '猎聘可无限查看简历',
+      '`boss preview <姓名>`（须先重载该岗搜索）', '`boss preview <姓名>`（须先在搜索/推荐页加载列表）',
+      '搜索池 `boss greet --snapshot-ref ref --job role`', '搜索池 `boss preview <姓名>`', '`boss greet --job x --index 1`，另见 `--snapshot-ref`']) {
+      await put(root, file, bad);
+      assertRules(root, 'search-safety-contract');
+    }
+    await put(root, file, safe);
+  }
+  const file = 'skills/recruit-daily/references/channels.md';
+  await put(root, file, '每轮进冷日志，有效结论进目标岗热卡，明确授权才改生效标准。');
+  assertRules(root);
+  await put(root, file, '渠道结论沉淀在已对齐决策或岗位表备注');
+  assertRules(root, 'channel-history-destination');
+});
+
+test('离线计划由执行器生成，指令只引用入口，不能列旧步骤或裸跑', async t => {
+  const root = await makeFixtureRepo(t);
+  const guide = '.claude/skills/verify/SKILL.md';
+  const runner = '.claude/skills/verify/scripts/verify-offline.mjs';
+  const valid = 'node ' + runner + ' --list-steps\nnode ' + runner + ' check\nnode-check 子集不可报全量';
+  await put(root, guide, valid);
+  await put(root, 'AGENTS.md', 'node ' + runner + ' check');
+  assertRules(root);
+  for (const bad of [valid + '\n04a-neg-invalid-status', valid + '\n9 fault-injection negatives',
+    valid.replace('--list-steps', '--steps'), valid.replace('node-check 子集不可报全量', 'node-check 通过即为全量通过'), valid + '\nnpm run check']) {
+    await put(root, guide, bad);
+    assertRules(root, 'offline-verification-guide');
+  }
+  await put(root, guide, valid);
+  await put(root, 'AGENTS.md', 'node scripts/check-all.mjs --skip-shell');
+  assertRules(root, 'offline-verification-guide');
+  const list = (...args) => JSON.parse(execFileSync(process.execPath, [runner, '--list-steps', ...args], { encoding: 'utf8' }));
+  const plan = list();
+  assert.ok(plan.includes('04j-neg-wsl-evaluator-guards'));
+  assert.equal(plan.length, new Set(plan).size);
+  assert.ok(!plan.includes('06-wsl-shell-tests'));
+  assert.deepEqual(list('--with-wsl'), [...plan, '06-wsl-shell-tests', '06b-wsl-working-tree-fault-proof']);
+  assert.ok(list('--cycle-guard-fixture', 'synthetic.py').includes('05-cycle-guard-fixture'));
+});
+
+test('看板验收说明强制步骤顺序、前置条件与索引双向覆盖', async t => {
+  const root = await makeFixtureRepo(t);
+  const dir = '.claude/skills/verify-recruit-board/features/';
+  const page = dir + 'sample.md';
+  const valid = '# Title\n\nIntro\n## Sub-features\n- A\n## How to get to it (user POV)\nOpen\n## Driving it with control-board.mjs\nPreconditions:\n- Ready\n- **Read.** result\n## Gotchas\nStop';
+  await put(root, dir + 'README.md', '[sample](./sample.md)');
+  await put(root, page, valid);
+  assertRules(root);
+  for (const bad of [valid.replace('Preconditions:', ''), valid.replace('## Gotchas', '## Other'), valid.replace('**Read.**', '')]) {
+    await put(root, page, bad);
+    assertRules(root, 'board-verification-map');
+  }
+  await put(root, page, valid);
+  await put(root, dir + 'README.md', '# Unlisted');
+  assertRules(root, 'board-verification-map');
+});
+
+test('隔离验证不探测调用者的锁，且拒绝未隔离的主目录和缺少隔离证据的子集', async t => {
+  const root = await makeFixtureRepo(t);
+  const headers = ['2/5 unit, CLI, UI, and sync tests', '3/5 rounds web behavior tests', '4/5 deploy UI tests'];
+  const log = 'PASS: repo guardrails (0 violations)\n' + headers.map(name =>
+    '==> ' + name + '\n# tests 1\n# pass 1\n# fail 0\n# skipped 0\n# cancelled 0\n# todo 0\n').join('');
+  const probe = `
+    import { promises } from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    import os from 'node:os';
+    import path from 'node:path';
+    const caller = path.join(os.homedir(), '.recruit-browser');
+    const original = promises.lstat;
+    let probes = 0;
+    promises.lstat = (...args) => {
+      if (String(args[0]).startsWith(caller)) probes++;
+      return original(...args);
+    };
+    syncBuiltinESMExports();
+    const { runIsolatedNodeCheck } = await import('./.claude/skills/verify/scripts/verify-offline.mjs');
+    const result = await runIsolatedNodeCheck(process.argv[1]);
+    console.log(JSON.stringify({ probes, result }));
+  `;
+  const child = `
+    import assert from 'node:assert/strict';
+    import os from 'node:os';
+    import { mkdirSync } from 'node:fs';
+    import path from 'node:path';
+    assert.equal(process.env.HOME, process.env.USERPROFILE);
+    assert.equal(os.homedir(), process.env.HOME);
+    assert.equal(path.dirname(os.homedir()), path.dirname(os.tmpdir()));
+    console.log(${JSON.stringify(log)});
+  `;
+  for (const createLockDir of [true, false]) {
+    await put(root, 'scripts/check-all.mjs', child + (createLockDir ? "mkdirSync(path.join(os.homedir(), '.recruit-browser'));" : ''));
+    const { probes, result } = JSON.parse(execFileSync(process.execPath,
+      ['--input-type=module', '-e', probe, root], { encoding: 'utf8', windowsHide: true }));
+    assert.equal(probes, 0);
+    assert.equal(result.ok, createLockDir);
+    assert.equal(result.allChecksPassed, false);
+    assert.equal(result.isolationProof.fakeBusyDirCreatedInSandbox, createLockDir);
+  }
+});
+
+test('健康检查示例与台账序号口径拒绝旧版本', async t => {
+  const root = await makeFixtureRepo(t);
+  const hosts = 'skills/recruit-board/references/hosts.md';
+  const ledger = 'skills/recruit-daily/references/ledger-and-report.md';
+  const sample = '```json\n{"event":"ready","service":"recruiting-board"}\n```\n```json\n{"service":"recruiting-board","capabilities":["snapshot","web-decisions"]}\n```';
+  await put(root, hosts, sample);
+  await put(root, ledger, '- **序号**：取有效序号的最大值加 1。');
+  assertRules(root);
+  await put(root, hosts, sample.replace(',"web-decisions"', ''));
+  assertRules(root, 'board-health-example');
+  await put(root, hosts, sample);
+  await put(root, ledger, '- **序号**：自动接末行递增。');
+  assertRules(root, 'ledger-sequence-guide');
 });

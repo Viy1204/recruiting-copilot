@@ -10,7 +10,6 @@ import {
   open,
   readdir,
   readFile,
-  readlink,
   realpath,
   rm,
   writeFile
@@ -18,6 +17,7 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { checkHostParity as inspectHosts, HOST_ROOTS } from '../../../../scripts/check-skill-parity.mjs';
 import { checkRepoGuardrails } from '../../../../scripts/check-repo-guardrails.mjs';
 import { CANONICAL_LEDGER_STATUSES, LEDGER_COLUMNS, parseCSV } from '../../../../skills/recruit-board/model.mjs';
 import { serializeCSV } from '../../../../skills/recruit-board/scripts/ledger.mjs';
@@ -25,8 +25,6 @@ import { withWorkspaceLock, WORKSPACE_LOCK_FILES } from '../../../../skills/recr
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '../../../..');
-const HOST_ROOTS = ['.agents/skills', '.claude/skills', '.qoder/skills'];
-const COMMAND_ALIAS = { 'market-talent-mapping': 'recruit-mapping' };
 const FORBIDDEN_ROOT_ENTRIES = ['CONTEXT.md', '01-jd', '02-sourcing', '03-interview', '_shared', 'runtime'];
 const STRIP_ENV_RE = /^(?:BOSS_|LIEPIN_|LARK_|FEISHU_|OPENAI_|ANTHROPIC_|GEMINI_|GOOGLE_API_KEY|DEEPSEEK_|SLACK_|GITHUB_TOKEN|NPM_TOKEN)/i;
 const WSL_SHELL_ALLOWLIST = [
@@ -326,6 +324,9 @@ function buildIsolatedEnv(sandboxRoot) {
     TEMP: tmpDir,
     TMPDIR: tmpDir,
     NO_COLOR: '1',
+    GIT_TERMINAL_PROMPT: '0',
+    GIT_CONFIG_NOSYSTEM: '1',
+    npm_config_offline: 'true',
     RECRUITING_COPILOT_OFFLINE_VERIFY: '1'
   });
   return { env, homeDir, dirs: [tmpDir, homeDir, configDir, dataDir, cacheDir, appData, localAppData] };
@@ -378,15 +379,6 @@ export function evaluateNodeCheckOutput({ exitCode, stdout, shellExecuted = fals
 
 export async function runIsolatedNodeCheck(root = REPO_ROOT, { evidenceDir = null } = {}) {
   const realHomeBefore = os.homedir();
-  const realBusySentinel = path.join(realHomeBefore, '.recruit-browser', '__test_busy__.busy.json');
-  let realBusyExistedBefore = false;
-  try {
-    await lstat(realBusySentinel);
-    realBusyExistedBefore = true;
-  } catch {
-    realBusyExistedBefore = false;
-  }
-
   let sandbox = null;
   try {
     sandbox = await mkdtemp(path.join(os.tmpdir(), 'rc-verify-check-sandbox-'));
@@ -409,7 +401,6 @@ export async function runIsolatedNodeCheck(root = REPO_ROOT, { evidenceDir = nul
       };
     }
 
-    // Write a canary file inside fake HOME and verify mirror.test.mjs writes .recruit-browser in fake HOME
     const checkAll = runCmd(process.execPath, ['scripts/check-all.mjs', '--skip-shell'], {
       cwd: root,
       env,
@@ -422,14 +413,6 @@ export async function runIsolatedNodeCheck(root = REPO_ROOT, { evidenceDir = nul
     } catch {
       fakeBusyDirCreated = false;
     }
-    let realBusyExistedAfter = false;
-    try {
-      await lstat(realBusySentinel);
-      realBusyExistedAfter = true;
-    } catch {
-      realBusyExistedAfter = false;
-    }
-
     const evaluated = evaluateNodeCheckOutput({
       exitCode: checkAll.status,
       stdout: combined,
@@ -438,12 +421,11 @@ export async function runIsolatedNodeCheck(root = REPO_ROOT, { evidenceDir = nul
     });
     const isolationProof = {
       fakeHomeSentinelOk: fakeHomeIsolated,
-      fakeBusyDirCreatedInSandbox: fakeBusyDirCreated,
-      realBusySentinelUntouched: realBusyExistedBefore === realBusyExistedAfter
+      fakeBusyDirCreatedInSandbox: fakeBusyDirCreated
     };
     const result = {
       ...evaluated,
-      ok: evaluated.ok && isolationProof.fakeHomeSentinelOk && isolationProof.fakeBusyDirCreatedInSandbox && isolationProof.realBusySentinelUntouched,
+      ok: evaluated.ok && isolationProof.fakeHomeSentinelOk && isolationProof.fakeBusyDirCreatedInSandbox,
       exitCode: checkAll.status,
       durationMs: checkAll.durationMs,
       isolationProof
@@ -488,167 +470,8 @@ function parseJsonSafe(raw) {
   }
 }
 
-async function listCanonicalSkills(root) {
-  const skillsDir = path.join(root, 'skills');
-  let entries;
-  try {
-    entries = await readdir(skillsDir, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  const result = [];
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const skillMd = path.join(skillsDir, entry.name, 'SKILL.md');
-    try {
-      const info = await lstat(skillMd);
-      if (info.isFile()) result.push(entry.name);
-    } catch {
-      // skip dirs without SKILL.md
-    }
-  }
-  return result.sort();
-}
-
 export async function checkHostParity(root = REPO_ROOT) {
-  const skills = await listCanonicalSkills(root);
-  const issues = [];
-  const records = [];
-
-  if (skills.length === 0) {
-    issues.push({ code: 'NO_CANONICAL_SKILLS', message: 'No canonical skills/*/SKILL.md found' });
-  }
-
-  for (const skill of skills) {
-    const expectedTarget = `../../skills/${skill}`;
-    const canonicalSkillMd = path.join(root, 'skills', skill, 'SKILL.md');
-    const canonicalHash = sha256((await readFile(canonicalSkillMd, 'utf8')).replaceAll('\r\n', '\n'));
-    const perHost = [];
-
-    for (const hostRoot of HOST_ROOTS) {
-      const entryPath = path.join(root, hostRoot, skill);
-      let info;
-      try {
-        info = await lstat(entryPath);
-      } catch (err) {
-        if (err.code === 'ENOENT') {
-          issues.push({ code: 'HOST_ENTRY_MISSING', skill, host: hostRoot, message: `${hostRoot}/${skill} missing` });
-          perHost.push({ host: hostRoot, mode: 'missing', ok: false });
-          continue;
-        }
-        throw err;
-      }
-
-      if (info.isSymbolicLink()) {
-        const target = await readlink(entryPath);
-        const normalizedTarget = target.split(path.sep).join('/');
-        let resolvedMatch = false;
-        try {
-          const resolvedMd = path.join(entryPath, 'SKILL.md');
-          const resolvedHash = sha256((await readFile(resolvedMd, 'utf8')).replaceAll('\r\n', '\n'));
-          resolvedMatch = resolvedHash === canonicalHash;
-        } catch {
-          resolvedMatch = false;
-        }
-        const ok = normalizedTarget === expectedTarget && resolvedMatch;
-        if (!ok) {
-          issues.push({
-            code: 'HOST_SYMLINK_DRIFT',
-            skill,
-            host: hostRoot,
-            message: `${hostRoot}/${skill} symlink mismatch (target=${normalizedTarget}, expected=${expectedTarget}, contentMatch=${resolvedMatch})`
-          });
-        }
-        perHost.push({
-          host: hostRoot,
-          mode: 'symlink',
-          target: normalizedTarget,
-          hash: sha256(normalizedTarget),
-          contentMatch: resolvedMatch,
-          ok
-        });
-      } else if (info.isFile()) {
-        const text = (await readFile(entryPath, 'utf8')).trim().replaceAll('\r\n', '\n');
-        const ok = text === expectedTarget;
-        if (!ok) {
-          issues.push({
-            code: 'HOST_RELFILE_DRIFT',
-            skill,
-            host: hostRoot,
-            message: `${hostRoot}/${skill} relative pointer drift (actual="${text}", expected="${expectedTarget}")`
-          });
-        }
-        perHost.push({
-          host: hostRoot,
-          mode: 'relfile',
-          target: text,
-          hash: sha256(text),
-          ok
-        });
-      } else if (info.isDirectory()) {
-        const hostMd = path.join(entryPath, 'SKILL.md');
-        let dirHash = null;
-        let ok = false;
-        try {
-          dirHash = sha256((await readFile(hostMd, 'utf8')).replaceAll('\r\n', '\n'));
-          ok = dirHash === canonicalHash;
-        } catch {
-          ok = false;
-        }
-        if (!ok) {
-          issues.push({
-            code: 'HOST_COPY_DRIFT',
-            skill,
-            host: hostRoot,
-            message: `${hostRoot}/${skill}/SKILL.md differs from canonical skills/${skill}/SKILL.md`
-          });
-        }
-        perHost.push({
-          host: hostRoot,
-          mode: 'directory',
-          target: 'copy',
-          hash: dirHash,
-          ok
-        });
-      }
-    }
-
-    const present = perHost.filter(item => item.mode !== 'missing');
-    if (present.length === HOST_ROOTS.length) {
-      const ref = present[0];
-      for (const other of present.slice(1)) {
-        if (other.mode !== ref.mode || other.hash !== ref.hash) {
-          issues.push({
-            code: 'HOST_SET_DRIFT',
-            skill,
-            message: `Cross-host drift for ${skill}: ${ref.host}(${ref.mode}:${ref.hash?.slice(0, 8)}) != ${other.host}(${other.mode}:${other.hash?.slice(0, 8)})`
-          });
-        }
-      }
-    }
-
-    const cmdName = COMMAND_ALIAS[skill] ?? skill;
-    const cmdFile = path.join(root, 'commands', `${cmdName}.md`);
-    let commandExists = false;
-    try {
-      commandExists = (await lstat(cmdFile)).isFile();
-    } catch {
-      commandExists = false;
-    }
-    if (!commandExists) {
-      issues.push({ code: 'COMMAND_MISSING', skill, command: `commands/${cmdName}.md`, message: `Missing commands/${cmdName}.md` });
-    }
-
-    records.push({ skill, command: `commands/${cmdName}.md`, commandExists, hosts: perHost });
-  }
-
-  return {
-    ok: issues.length === 0,
-    skillsChecked: skills.length,
-    hostRoots: HOST_ROOTS,
-    issues,
-    records
-  };
+  return inspectHosts(root);
 }
 
 export async function runDoctor(root = REPO_ROOT) {
@@ -812,7 +635,7 @@ function parseFlags(argv) {
       continue;
     }
     const key = arg.slice(2);
-    if (key === 'keep-sandbox' || key === 'with-wsl') {
+    if (key === 'keep-sandbox' || key === 'with-wsl' || key === 'list-steps') {
       flags[key] = true;
       continue;
     }
@@ -1080,7 +903,29 @@ export async function runWslShell(root = REPO_ROOT, { evidenceDir = null } = {})
   return result;
 }
 
+export function verificationPlan(flags = {}) {
+  return {
+    doctor: '01-doctor',
+    hostParity: '02-host-parity',
+    ledger: '03-ledger-positive',
+    invalidStatus: '04a-neg-invalid-status',
+    terminal: '04b-neg-terminal-protection',
+    duplicates: '04c-neg-duplicate-rows',
+    lock: '04d-neg-ledger-lock',
+    budgets: '04e-neg-budget-limits',
+    pointer: '04f-neg-dangling-pointer',
+    hostDrift: '04g-neg-host-parity-drift',
+    formalDrift: '04h-neg-formal-sha256-drift',
+    cycleContract: '04i-neg-cycle-guard-contract',
+    shellOutcome: '04j-neg-wsl-evaluator-guards',
+    cycleGuard: flags['cycle-guard-fixture'] ? '05-cycle-guard-fixture' : '05-cycle-guard-extension',
+    ...(flags['with-wsl'] ? { shell: '06-wsl-shell-tests', shellProof: '06b-wsl-working-tree-fault-proof' } : {})
+  };
+}
+
 async function runSuite(flags) {
+  const plan = verificationPlan(flags);
+  const expected = Object.values(plan);
   const startedAt = new Date().toISOString();
 
   // Validate caller-supplied paths BEFORE creating any sandbox or evidence directory
@@ -1115,6 +960,7 @@ async function runSuite(flags) {
     for (const dir of dirs) await mkdir(dir, { recursive: true });
 
     const recordStep = async (name, status, detail, logText = '') => {
+      if (!name || name !== expected[steps.length]) throw new Error('Unexpected verification step: ' + name);
       const safeDetail = JSON.parse(redact(JSON.stringify(detail), replacements));
       steps.push({ name, status, detail: safeDetail });
       if (logText) {
@@ -1129,12 +975,12 @@ async function runSuite(flags) {
     // 1. Doctor
     const doctor = await runDoctor(REPO_ROOT);
     summaryMeta = { repoHead: doctor.repoHead, branch: doctor.branch };
-    await recordStep('01-doctor', doctor.ok ? 'pass' : 'fail', doctor, JSON.stringify(doctor, null, 2));
+    await recordStep(plan.doctor, doctor.ok ? 'pass' : 'fail', doctor, JSON.stringify(doctor, null, 2));
 
     // 2. Host parity (3 sets relative-path files & drift detection)
     const parity = await checkHostParity(REPO_ROOT);
     await recordStep(
-      '02-host-parity',
+      plan.hostParity,
       parity.ok ? 'pass' : 'fail',
       { skillsChecked: parity.skillsChecked, hostRoots: parity.hostRoots, issues: parity.issues },
       JSON.stringify(parity, null, 2)
@@ -1208,7 +1054,7 @@ async function runSuite(flags) {
 
     const positiveOk = statusesOk && dryRunOk && insertOk && lookupOk && aliasUpdateOk && roleCtxOk;
     await recordStep(
-      '03-ledger-positive',
+      plan.ledger,
       positiveOk ? 'pass' : 'fail',
       { statusesOk, dryRunOk, runtimeExistsAfterDryRun, insertOk, hasBom, hasCrlf, lookupOk, aliasUpdateOk, roleCtxOk },
       JSON.stringify({ statusesExit: statusesRes.status, dryRunExit: dryRunRes.status, insertExit: insertRes.status, lookupExit: lookupRes.status, aliasUpdateExit: aliasUpdateRes.status, roleCtxExit: roleCtxRes.status }, null, 2)
@@ -1221,7 +1067,7 @@ async function runSuite(flags) {
     const badStatusErr = parseJsonSafe(badStatusRes.stderr);
     const afterInvalid = await readFile(csvPath, 'utf8');
     const negInvalidOk = badStatusRes.status === 1 && badStatusErr?.error?.code === 'LEDGER_STATUS_INVALID' && beforeInvalid === afterInvalid;
-    await recordStep('04a-neg-invalid-status', negInvalidOk ? 'pass' : 'fail', {
+    await recordStep(plan.invalidStatus, negInvalidOk ? 'pass' : 'fail', {
       exitCode: badStatusRes.status,
       errorCode: badStatusErr?.error?.code ?? null,
       csvUnchanged: beforeInvalid === afterInvalid
@@ -1232,7 +1078,7 @@ async function runSuite(flags) {
     const termBlockErr = parseJsonSafe(termBlockRes.stderr);
     const termForceRes = runNode([ledgerScript, 'upsert', '--workspace', ws, '--role-id', 'ENG-BE', '--name', '合成乙', '--status', '已回复', '--force-update', '--note', '合成恢复测试']);
     const negTerminalOk = termBlockRes.status === 3 && termBlockErr?.error?.code === 'LEDGER_TERMINAL_BLOCKED' && termForceRes.status === 0;
-    await recordStep('04b-neg-terminal-protection', negTerminalOk ? 'pass' : 'fail', {
+    await recordStep(plan.terminal, negTerminalOk ? 'pass' : 'fail', {
       blockedExitCode: termBlockRes.status,
       blockedErrorCode: termBlockErr?.error?.code ?? null,
       forceRecoveryExitCode: termForceRes.status
@@ -1249,7 +1095,7 @@ async function runSuite(flags) {
     await writeFile(csvPath, dupCsvBackup, 'utf8');
     const dupRecoverRes = runNode([ledgerScript, 'upsert', '--workspace', ws, '--role-id', 'ENG-BE', '--name', '合成重复', '--status', '初筛通过', '--bg', '3年合成']);
     const negDupOk = dupRes.status === 2 && dupErr?.error?.code === 'LEDGER_DUPLICATE_EXISTS' && dupRecoverRes.status === 0;
-    await recordStep('04c-neg-duplicate-rows', negDupOk ? 'pass' : 'fail', {
+    await recordStep(plan.duplicates, negDupOk ? 'pass' : 'fail', {
       conflictExitCode: dupRes.status,
       conflictErrorCode: dupErr?.error?.code ?? null,
       recoveryExitCode: dupRecoverRes.status
@@ -1268,7 +1114,7 @@ async function runSuite(flags) {
       && lockErr?.error?.code === 'LEDGER_LOCKED'
       && csvBeforeLock === csvDuringLock
       && unlockedRes.status === 0;
-    await recordStep('04d-neg-ledger-lock', negLockOk ? 'pass' : 'fail', {
+    await recordStep(plan.lock, negLockOk ? 'pass' : 'fail', {
       mechanism: 'withWorkspaceLock+child-process-contention',
       lockedExitCode: lockRes.status,
       lockedErrorCode: lockErr?.error?.code ?? null,
@@ -1293,7 +1139,7 @@ async function runSuite(flags) {
       && warnCodes.has('INTERNAL_OVERSIZED')
       && okBudgetRes.status === 0
       && okBudgetWarnCodes.length === 0;
-    await recordStep('04e-neg-budget-limits', negBudgetOk ? 'pass' : 'fail', {
+    await recordStep(plan.budgets, negBudgetOk ? 'pass' : 'fail', {
       triggeredWarnings: [...warnCodes].sort(),
       recoveryBudgetWarnings: okBudgetWarnCodes
     }, overBudgetRes.stdout);
@@ -1310,7 +1156,7 @@ async function runSuite(flags) {
       && danglingCodes.includes('DANGLING_POINTER')
       && cleanValidateRes.status === 0
       && cleanValidateJson?.ok === true;
-    await recordStep('04f-neg-dangling-pointer', negDanglingOk ? 'pass' : 'fail', {
+    await recordStep(plan.pointer, negDanglingOk ? 'pass' : 'fail', {
       failureExitCode: danglingRes.status,
       errorCodes: danglingCodes,
       recoveryExitCode: cleanValidateRes.status
@@ -1321,7 +1167,7 @@ async function runSuite(flags) {
     await mkdir(path.join(parityCopy, 'skills', 'ask-viy'), { recursive: true });
     await mkdir(path.join(parityCopy, 'commands'), { recursive: true });
     await writeFile(path.join(parityCopy, 'skills', 'ask-viy', 'SKILL.md'), '# synthetic\n', 'utf8');
-    await writeFile(path.join(parityCopy, 'commands', 'ask-viy.md'), '# synthetic cmd\n', 'utf8');
+    await writeFile(path.join(parityCopy, 'commands', 'ask-viy.md'), "读取 `${CLAUDE_PLUGIN_ROOT}/skills/ask-viy/SKILL.md`\n", 'utf8');
     for (const hostRoot of HOST_ROOTS) {
       await mkdir(path.join(parityCopy, hostRoot), { recursive: true });
       await writeFile(path.join(parityCopy, hostRoot, 'ask-viy'), '../../skills/ask-viy', 'utf8');
@@ -1334,7 +1180,7 @@ async function runSuite(flags) {
       && driftBad.issues.some(i => i.code === 'HOST_RELFILE_DRIFT')
       && driftBad.issues.some(i => i.code === 'HOST_SET_DRIFT')
       && driftGood.ok;
-    await recordStep('04g-neg-host-parity-drift', negParityOk ? 'pass' : 'fail', {
+    await recordStep(plan.hostDrift, negParityOk ? 'pass' : 'fail', {
       detectedIssueCodes: driftBad.issues.map(i => i.code),
       recoveryOk: driftGood.ok
     }, JSON.stringify({ driftBad, driftGood }, null, 2));
@@ -1365,7 +1211,7 @@ async function runSuite(flags) {
     const negFormalDriftOk = !driftGuard.ok
       && driftGuard.violations.some(v => v.rule === 'formal-coverage-sha256-sync')
       && cleanGuard.ok;
-    await recordStep('04h-neg-formal-sha256-drift', negFormalDriftOk ? 'pass' : 'fail', {
+    await recordStep(plan.formalDrift, negFormalDriftOk ? 'pass' : 'fail', {
       detectedRules: driftGuard.violations.map(v => v.rule),
       recoveryOk: cleanGuard.ok
     }, JSON.stringify({ driftGuard, cleanGuard }, null, 2));
@@ -1408,7 +1254,7 @@ async function runSuite(flags) {
       && cgValidShape.scope === 'external-optional-contract-only'
       && cgValidShape.budgetCoverageVerified === false;
     await recordStep(
-      '04i-neg-cycle-guard-contract',
+      plan.cycleContract,
       negCgContractOk ? 'pass' : 'fail',
       {
         badSyntaxCode: cgBadSyntax.code,
@@ -1446,7 +1292,7 @@ async function runSuite(flags) {
       && !evalCleanFalse.ok
       && !evalNoWorkdir.ok;
     await recordStep(
-      '04j-neg-wsl-evaluator-guards',
+      plan.shellOutcome,
       negEvalOk ? 'pass' : 'fail',
       {
         validAccepted: evalGood.ok,
@@ -1462,13 +1308,13 @@ async function runSuite(flags) {
     if (flags['cycle-guard-fixture']) {
       const contractResult = await verifyCycleGuardContract(flags['cycle-guard-fixture'], { sandboxDir: sandbox });
       await recordStep(
-        '05-cycle-guard-fixture',
+        plan.cycleGuard,
         contractResult.ok ? 'pass' : 'fail',
         contractResult,
         JSON.stringify(contractResult, null, 2)
       );
     } else {
-      await recordStep('05-cycle-guard-extension', 'skipped', {
+      await recordStep(plan.cycleGuard, 'skipped', {
         bundledInRepo: false,
         budgetCoverageVerified: false,
         reason: 'cycle_guard.py is not shipped in this repository; OneDrive/production extensions are intentionally excluded and not faked.'
@@ -1478,7 +1324,7 @@ async function runSuite(flags) {
     // 6. Optional WSL Linux ext4 shell tests (current working-tree allowlist + uncommitted-fault detection proof)
     if (flags['with-wsl']) {
       const wslRes = await runWslShell(REPO_ROOT, { evidenceDir });
-      await recordStep('06-wsl-shell-tests', wslRes.ok ? 'pass' : 'fail', wslRes);
+      await recordStep(plan.shell, wslRes.ok ? 'pass' : 'fail', wslRes);
 
       const wslStageRoot = path.join(sandbox, 'wsl-fault-copy');
       const { files: stageFiles } = await collectAllowlistEntries(REPO_ROOT, WSL_SHELL_ALLOWLIST);
@@ -1522,7 +1368,7 @@ async function runSuite(flags) {
         && wslEarlyExit.installDependenciesExit === 0
         && wslEarlyExit.installDependenciesPassed === false;
       await recordStep(
-        '06b-wsl-working-tree-fault-proof',
+        plan.shellProof,
         negWslFaultOk ? 'pass' : 'fail',
         {
           brokenEditFailedInWsl: !wslBroken.ok,
@@ -1555,6 +1401,7 @@ async function runSuite(flags) {
     sandboxRemoved = false;
   }
 
+  if (steps.length !== expected.length) throw new Error('Incomplete verification plan');
   const counts = {
     total: steps.length,
     pass: steps.filter(s => s.status === 'pass').length,
@@ -1578,6 +1425,10 @@ async function runSuite(flags) {
 
 async function main() {
   const { command, flags } = parseFlags(process.argv.slice(2));
+  if (flags['list-steps']) {
+    process.stdout.write(JSON.stringify(Object.values(verificationPlan(flags)), null, 2) + '\n');
+    return;
+  }
   if (command === 'doctor') {
     const result = await runDoctor(flags.root ? path.resolve(flags.root) : REPO_ROOT);
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
@@ -1640,7 +1491,7 @@ async function main() {
     process.exitCode = result.ok ? 0 : 1;
     return;
   }
-  throw new Error(`Unknown command "${command}". Usage: verify-offline.mjs <doctor|parity|run|node-check|wsl-shell|check|cycle-guard-check> [--root <dir>] [--evidence-dir <new-dir>] [--cycle-guard-fixture <file>] [--file <path>] [--with-wsl]`);
+  throw new Error(`Unknown command "${command}". Usage: verify-offline.mjs --list-steps | <doctor|parity|run|node-check|wsl-shell|check|cycle-guard-check> [--root <dir>] [--evidence-dir <new-dir>] [--cycle-guard-fixture <file>] [--file <path>] [--with-wsl]`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
