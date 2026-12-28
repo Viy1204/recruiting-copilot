@@ -5,9 +5,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 ## Baseline preconditions
 
 - Create a disposable workspace `<work-dir>` and separate `<evidence-dir>` under the OS temp directory so concurrent runs do not share state.
-- Seed synthetic data with `node .claude/skills/verify-recruit-board/scripts/control-board.mjs seed --workspace <work-dir>`.
-- Launch an isolated server with `node .claude/skills/verify-recruit-board/scripts/control-board.mjs launch --workspace <work-dir> --state <state-file>`.
-- Run `node .claude/skills/verify-recruit-board/scripts/control-board.mjs doctor --state <state-file>` and require `ok: true`, `workspaceKeyMatch: true`, `web-decisions` in `capabilities`, and `htmlStatus: 200`.
+- Follow the [launch and doctor procedure](../SKILL.md#launch) with synthetic data. Stop on any failed precondition.
 - Never drive an instance that was not started by this verification run, and never point a run at a real recruiting workspace.
 
 ## Driving conventions
@@ -27,14 +25,7 @@ This directory is the maintained source for verifying the user-facing behavior o
 - Report an unreachable path with the attempted command and the unmet precondition.
 - Do not report a skipped entry point as verified through a different path.
 
-## Feature entry contract
-
-Each feature file starts with an H1 title and one paragraph describing the user-visible behavior. It then uses exactly four H2 sections in this order.
-
-1. `Sub-features` lists short IDs with one line for each behavior.
-2. `How to get to it (user POV)` lists every user entry point.
-3. `Driving it with control-board.mjs` starts with `Preconditions:` and uses labeled bullets that pair each user action with an exact command and observable result.
-4. `Gotchas` lists traps that can waste or invalidate a verification run.
+Use the [existing feature files](#features) as templates. Pair actions with exact commands and observable results.
 
 ## Features
 

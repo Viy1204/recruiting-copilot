@@ -132,10 +132,6 @@ RECRUIT_BROWSER_HIDDEN=true      # 三方共读的统一覆盖：本插件 / bos
   能一直连着；要真正关掉用 `boss shutdown` / `liepin quit`。
   猎聘源探不到端口时，空态文案会明确指向「liepin-cli 版本过旧（旧版用随机端口）」——
   否则用户只会以为是浏览器没开，点了启动按钮也没有任何反应。
-- **路由**：`state.json`（状态+标签+视口+熔断）、`stream.mjpg`（实时画面）、
-  `frame.jpg`（单帧兜底）、`input`（POST 事件批）、`control`（POST：launch /
-  navigate / reload / back / forward / new-tab / close-tab / set-target /
-  activate / fit / unfit / watch / clear-risk）。
 - **风控页熔断**：主 frame 落到 `403.html` / `verify` / `security-check` 等（`RISK_URL_RE`）
   就置上 `state.risk`，此后 host 停掉全部自动动作——不再自愈重启浏览器、`_applyFit` 直接
   返回、`control` 只放行 `RISK_ALLOWED_ACTIONS`（watch / clear-risk / set-target），
@@ -173,12 +169,11 @@ RECRUIT_BROWSER_HIDDEN=true      # 三方共读的统一覆盖：本插件 / bos
 
 ## 本地验证（改动后必做）
 
-```bash
-cd 本仓库
-node --test "tests/*.test.mjs"  # 单测：坐标换算、输入参数、贴合/还原调用序列
-node --check client.js && node --check lib/index.js
-npm pack                         # 产物应包含 dsh/、skills/、lib/、client.js
+先按[离线验证入口](../.claude/skills/verify/SKILL.md)完成隔离回归。发布前另核对打包产物是否包含 `dsh/`、`skills/`、`lib/` 和 `client.js`。
 
+以下真机联调需要单独授权，不属于离线验证。
+
+```bash
 # 真机联调（不起 DSH，直接把 host 插件挂裸 http 上）：
 node tests/harness-live.mjs 3081
 curl http://127.0.0.1:3081/plugins/recruiting-view/state.json
