@@ -1,3 +1,4 @@
+// src/foundation/platform/bind-layer.ts
 import { pushLayer } from "./layers.js";
 import { supportsTopLayer } from "./platform.js";
 function bindLayer(el, options) {

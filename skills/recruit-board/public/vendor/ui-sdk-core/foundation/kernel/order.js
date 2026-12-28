@@ -1,3 +1,4 @@
+// src/foundation/kernel/order.ts
 var following = 4;
 var isAfter = (node, later) => !!(node.compareDocumentPosition(later) & following);
 var documentOrder = (a, b) => isAfter(a, b) ? -1 : 1;
@@ -86,6 +87,7 @@ function createOrder() {
     return list;
   }
   return {
+    /** The entries in the page, in document order. Shared until one is added, removed or moved. */
     list() {
       if (moves?.takeRecords().length) {
         order = void 0;
@@ -97,6 +99,7 @@ function createOrder() {
       left = false;
       return order ?? sorted();
     },
+    /** Adds an entry, or replaces the one with its key. Returns its removal. */
     add(entry) {
       if (order && entries.has(entry.key)) {
         left = true;

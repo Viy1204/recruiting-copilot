@@ -330,6 +330,7 @@ function buildIsolatedEnv(sandboxRoot) {
 
 export function evaluateNodeCheckOutput({ exitCode, stdout, shellExecuted = false, shellPassed = false }) {
   const guardrailsOk = /^PASS: repo guardrails \(0 violations\)$/m.test(stdout);
+  const commentRatchetOk = /^PASS: comment ratchet(?: \([^\r\n]+\))?\r?$/m.test(stdout);
   const sectionNames = [
     { key: 'unit', heading: '==> 2/5 unit, CLI, UI, and sync tests' },
     { key: 'rounds', heading: '==> 3/5 rounds web behavior tests' },
@@ -361,11 +362,12 @@ export function evaluateNodeCheckOutput({ exitCode, stdout, shellExecuted = fals
     sections[sectionNames[i].key] = { found: true, hasAll, counts, ok };
     if (!ok) allSectionsStrictOk = false;
   }
-  const nodeStepsOk = exitCode === 0 && guardrailsOk && allSectionsStrictOk;
+  const nodeStepsOk = exitCode === 0 && guardrailsOk && commentRatchetOk && allSectionsStrictOk;
   const allChecksPassed = nodeStepsOk && shellExecuted === true && shellPassed === true;
   return {
     ok: nodeStepsOk,
     guardrailsOk,
+    commentRatchetOk,
     sections,
     shellExecuted: shellExecuted === true,
     shellPassed: shellPassed === true,

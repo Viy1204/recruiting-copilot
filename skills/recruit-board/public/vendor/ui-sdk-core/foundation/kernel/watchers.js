@@ -1,3 +1,4 @@
+// src/foundation/kernel/watchers.ts
 import { whenKept } from "./keep.js";
 var watchers = {};
 var earlier = /* @__PURE__ */ new Set();

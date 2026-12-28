@@ -1,3 +1,4 @@
+// src/foundation/kernel/live.ts
 import {
   attrs,
   authorOwned,
@@ -9,6 +10,10 @@ import {
 function live(read) {
   return {
     read,
+    /**
+     * Writes the attributes to `el` now and on every change the part hears.
+     * Returns the cleanup, which removes them again.
+     */
     attach(part, el) {
       const channel = `live:${part.id}`;
       const write = () => applyAttrs(el, liveAttrs(part), channel);
@@ -25,6 +30,7 @@ function direct(names) {
   const written = /* @__PURE__ */ new WeakMap();
   return {
     names,
+    /** Keeps the attributes current on `el` on every change the part hears. Returns the cleanup. */
     attach: (part, el) => {
       let last = attrs(part);
       const own = written.get(el) ?? /* @__PURE__ */ new Map();

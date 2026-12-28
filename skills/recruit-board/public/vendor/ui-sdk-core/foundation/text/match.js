@@ -1,3 +1,4 @@
+// src/foundation/text/match.ts
 import { userLocale } from "./locale.js";
 var latinLetters = "abcdefghijklmnopqrstuvwxyz";
 var diacritics = /\p{Diacritic}/gu;

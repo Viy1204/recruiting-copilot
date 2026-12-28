@@ -1,3 +1,4 @@
+// src/foundation/kernel/change.ts
 import {
   checkEvent,
   checkPrevented,

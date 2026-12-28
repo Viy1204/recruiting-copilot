@@ -1,3 +1,4 @@
+// src/foundation/kernel/controller.ts
 import { dev, warn } from "./dev-stub.js";
 import { whenKept } from "./keep.js";
 var attach = /* @__PURE__ */ Symbol.for("ui-sdk.controller.attach");

@@ -1,3 +1,4 @@
+// src/foundation/shortcuts/shortcuts.ts
 import { exposeShortcuts } from "../kernel/dev-stub.js";
 import {
   createShortcuts

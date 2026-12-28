@@ -1,3 +1,4 @@
+// src/foundation/focus/tabbable.ts
 import { isAfter } from "../kernel/order.js";
 var candidates = [
   "a[href]",

@@ -1,3 +1,4 @@
+// src/foundation/platform/style.ts
 function setStyle(el, name, value) {
   const previous = el.style.getPropertyValue(name);
   const priority = el.style.getPropertyPriority(name);

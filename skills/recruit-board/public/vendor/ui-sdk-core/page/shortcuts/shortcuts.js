@@ -1,3 +1,4 @@
+// src/page/shortcuts/shortcuts.ts
 import {
   ariaKeyshortcuts,
   formatShortcut,

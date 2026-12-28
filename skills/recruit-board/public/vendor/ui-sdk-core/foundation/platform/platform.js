@@ -1,3 +1,4 @@
+// src/foundation/platform/platform.ts
 import { isBrowser } from "./env.js";
 function supportsTopLayer() {
   return isBrowser && typeof HTMLElement.prototype.showPopover === "function";

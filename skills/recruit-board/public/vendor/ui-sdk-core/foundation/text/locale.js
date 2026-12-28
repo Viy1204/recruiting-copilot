@@ -1,3 +1,4 @@
+// src/foundation/text/locale.ts
 function toLocale(tag) {
   try {
     return Intl.getCanonicalLocales(

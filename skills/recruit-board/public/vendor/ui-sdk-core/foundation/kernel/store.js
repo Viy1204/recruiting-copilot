@@ -1,3 +1,4 @@
+// src/foundation/kernel/store.ts
 var changedInPlace = /* @__PURE__ */ new WeakSet();
 function markChangedInPlace(list) {
   changedInPlace.add(list);
@@ -87,6 +88,8 @@ function createStore(initial, live) {
     get() {
       return viewed ?? withFollowed();
     },
+    // `delivered` marks keys `follow` already delivers, which parts that read
+    // them through the framework skip.
     set(patch, delivered = false) {
       if (followed && !delivered && !reading) {
         const over = withFollowed();
@@ -118,12 +121,18 @@ function createStore(initial, live) {
         listeners.delete(listener);
       };
     },
+    // The listeners of parts that select values, which `kernel/selects.ts` installs once.
     setFanout(next) {
       fanout = next;
     },
+    // Keys `get()` reads from `read` from now on, ahead of `set`, like a
+    // framework's props it hands over from an effect. `read` gets the state
+    // the store holds.
     follow(read) {
       followed = read;
     },
+    // Runs `read` with `get()` returning `next`, for state derived from state
+    // the store doesn't hold yet, like what the framework is rendering.
     view(next, read) {
       const before = viewed;
       viewed = next;

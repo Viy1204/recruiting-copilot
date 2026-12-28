@@ -1,3 +1,4 @@
+// src/foundation/selection/listbox-range.ts
 function keysBetween(order, from, to) {
   const start = order.indexOf(from);
   const end = order.indexOf(to);

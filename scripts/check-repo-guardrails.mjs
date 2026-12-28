@@ -47,8 +47,7 @@ const FORBIDDEN_ROOT_WORKSPACE_ENTRIES = [
   'runtime'
 ];
 
-const EXCEPTION_PREFIX_RE = /\/\/\s*guardrail-allow:\s*(.+)$/;
-const EXCEPTION_FULL_RE = /^([a-z0-9-]+)\s*\|\s*reason:\s*([^|]+?)\s*\|\s*expires:\s*(\d{4}-\d{2}-\d{2})\s*\|\s*approved:\s*(@[A-Za-z0-9_-]+)\s*$/;
+export const GUARDRAIL_ALLOW_RE = /^\/\/\s*guardrail-allow:\s*([a-z0-9-]+)\s*\|\s*reason:\s*([^|\s][^|]*?)\s*\|\s*expires:\s*(\d{4}-\d{2}-\d{2})\s*\|\s*approved:\s*(@[A-Za-z0-9_-]+)\s*$/;
 
 function toPosix(relPath) {
   return relPath.split(path.sep).join('/');
@@ -69,9 +68,9 @@ function walkFiles(dir, predicate, results = []) {
 }
 
 function checkInlineException(line, ruleId, relFile, lineNo, today, violations) {
-  const match = EXCEPTION_PREFIX_RE.exec(line);
-  if (!match) return false;
-  const parsed = EXCEPTION_FULL_RE.exec(match[1].trim());
+  const start = line.search(/\/\/\s*guardrail-allow:/);
+  if (start < 0) return false;
+  const parsed = GUARDRAIL_ALLOW_RE.exec(line.slice(start));
   if (!parsed) {
     violations.push({
       rule: 'guardrail-exception-malformed',

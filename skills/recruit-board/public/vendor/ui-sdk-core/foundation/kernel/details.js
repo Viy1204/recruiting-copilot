@@ -1,3 +1,4 @@
+// src/foundation/kernel/details.ts
 var dismissReasons = [
   "escape-key",
   "outside-press",

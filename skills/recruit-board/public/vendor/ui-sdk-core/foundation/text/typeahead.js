@@ -1,3 +1,4 @@
+// src/foundation/text/typeahead.ts
 import { foldText } from "./match.js";
 var normalize = (text) => foldText(text).trim();
 function isTypeaheadKey(event) {

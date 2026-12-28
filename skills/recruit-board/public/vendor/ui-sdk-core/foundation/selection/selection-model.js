@@ -1,3 +1,4 @@
+// src/foundation/selection/selection-model.ts
 import {
   allToggled,
   rangeSelection,
@@ -26,6 +27,8 @@ function createKeySelection(config) {
       }
       anchor = { key, base: [key] };
     },
+    // Selects from the anchor to `to`. Without an anchor, the range starts at
+    // `from`, the item focus was on, or at `to` itself.
     extend(to, { from, additive }, why) {
       const list = order();
       if (!anchor || !list.includes(anchor.key)) {
@@ -94,8 +97,11 @@ function createSelection(context, options) {
     })
   );
   return {
+    /** Whether an item is selected. */
     isSelected: (key) => keys().includes(key),
+    /** Selects only this item, and starts the next range there. */
     choose: (key, why) => model.replace(key, why),
+    /** Adds or removes one item, and starts the next range there. In single mode, selects it or clears it. */
     toggle(key, why) {
       if (multiple()) {
         return model.toggle(key, why);
@@ -109,6 +115,12 @@ function createSelection(context, options) {
         model.replace(key, why);
       }
     },
+    /**
+     * Selects the range from the anchor to `key`, keeping what was selected
+     * when the anchor was set. Without an anchor, the range starts at `from`,
+     * like the item focus was on. `additive: false` drops what was selected
+     * before. In single mode, chooses `key`.
+     */
     extend(key, why) {
       if (!multiple()) {
         return model.replace(key, why);
@@ -119,12 +131,18 @@ function createSelection(context, options) {
         why
       );
     },
+    /** Selects every selectable item in `order`, or none once they all are, like Ctrl+A. Only in multiple mode. */
     toggleAll(why) {
       if (multiple()) {
         model.toggleAll(why);
       }
     },
+    /** The key ranges start from, or `null`. */
     anchor: model.anchor,
+    /**
+     * Starts the next range at `key` without changing the selection, like when
+     * arrow keys move focus but don't select. The range keeps what's selected now. `null` clears it.
+     */
     setAnchor: model.setAnchor
   };
 }

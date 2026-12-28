@@ -1,3 +1,4 @@
+// src/foundation/kernel/primitive.ts
 import {
   checkControlled,
   checkRoles,
@@ -81,6 +82,7 @@ function definePrimitive(definition) {
             slot,
             key,
             id,
+            // Read when used, since an asleep instance builds its api later.
             get api() {
               return api;
             },
@@ -163,6 +165,7 @@ function definePrimitive(definition) {
     let destroyed = false;
     const syncFrom = (options2, state) => withDerived(store, options2, definition.sync?.(options2), state);
     const instance = {
+      // Type-only. Lets adapters read slot props, state and api types.
       types: void 0,
       name,
       id,
@@ -174,6 +177,8 @@ function definePrimitive(definition) {
       },
       part,
       use,
+      // The state `next` would make, or undefined when it makes none new, so
+      // a framework can render a controlled value before it commits it.
       preview(next) {
         const synced = syncFrom({ ...next, id }, store.get());
         const current = store.get();
@@ -183,6 +188,10 @@ function definePrimitive(definition) {
           }
         }
       },
+      // Runs `read` with `get()` returning `state`, and the api reading the
+      // parts in `around` with the props given there, so a framework that
+      // renders a preview reads the api, like a list's items or a radio
+      // group's value, from it too.
       view(state, read, around) {
         const outer = viewedParts;
         viewedParts = around;
@@ -224,7 +233,18 @@ function definePrimitive(definition) {
           handing = false;
         }
       },
+      // The state a new instance with `next` would start at. The web adapter
+      // reads a form reset's defaults from it when properties set before
+      // connecting started an element elsewhere.
       startState: (next) => definition.state({ ...next, id }),
+      // Reads the keys `sync` makes from `current`, a framework's props, from
+      // now on: state has them the moment the props change, before
+      // `setOptions` hands them over from an effect, and parts the framework
+      // renders read them through it rather than hear the store. Pass the same
+      // object while the props stay the same. Returns a read of what `sync`
+      // makes of them. Given the options an earlier read had as `before`, it
+      // reads what those make of the same state, so a framework tells what
+      // the props changed from what state did.
       follow(current) {
         following = true;
         let last;
@@ -253,6 +273,10 @@ function definePrimitive(definition) {
         }
         return read;
       },
+      // The instance left the page. Stops what it started outside itself for
+      // good, then runs its `onDestroy` callbacks, which settle what waits on
+      // it, like a popup's pending `open()`. Adapters call it once the
+      // component unmounts, and a second call does nothing.
       destroy() {
         if (destroyed) {
           return;

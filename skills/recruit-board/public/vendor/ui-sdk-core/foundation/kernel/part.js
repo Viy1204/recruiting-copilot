@@ -1,3 +1,4 @@
+// src/foundation/kernel/part.ts
 import { afterBind } from "./after-bind.js";
 import { checkFocus, checkRole, dev, warn } from "./dev-stub.js";
 import { enforceHidden } from "../platform/style.js";

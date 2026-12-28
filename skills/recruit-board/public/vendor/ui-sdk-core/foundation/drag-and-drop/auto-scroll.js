@@ -1,3 +1,4 @@
+// src/foundation/drag-and-drop/auto-scroll.ts
 var scrollable = (el, axis) => {
   const style = getComputedStyle(el);
   const overflow = axis === "x" ? style.overflowX : style.overflowY;
@@ -66,12 +67,14 @@ function createAutoScroll(options = {}) {
     }
   }
   return {
+    /** The pointer moved to `x`, `y` in viewport pixels. Starts scrolling if it's near an edge. */
     update(x, y) {
       point = { x, y };
       if (!frame) {
         frame = requestAnimationFrame(tick);
       }
     },
+    /** Stops scrolling, like when the drag ends. */
     stop() {
       point = null;
       if (frame) {

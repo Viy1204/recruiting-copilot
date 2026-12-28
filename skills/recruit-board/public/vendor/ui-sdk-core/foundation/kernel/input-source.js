@@ -1,3 +1,4 @@
+// src/foundation/kernel/input-source.ts
 import { dev, emit } from "./dev-stub.js";
 import { sourceOf, trackInput } from "./modality.js";
 import { changeFrom } from "./change.js";

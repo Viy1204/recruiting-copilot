@@ -15,6 +15,36 @@ function stubMirror(viewport = { width: 1000, height: 800 }) {
   return { mirror, calls };
 }
 
+test("镜像连接握手只启用 Page 域，不能启用 Runtime 或 Network", async t => {
+  const mirror = new BrowserMirror({ name: "fixture", port: 1, match: /fixture/ });
+  const methods = [];
+  const original = Object.getOwnPropertyDescriptor(globalThis, "WebSocket");
+  t.after(() => {
+    Object.defineProperty(globalThis, "WebSocket", original);
+    mirror.dispose();
+  });
+  globalThis.WebSocket = class extends EventTarget {
+    readyState = 1;
+    constructor() {
+      super();
+      queueMicrotask(() => this.dispatchEvent(new Event("open")));
+    }
+    send(packet) {
+      const { id, method } = JSON.parse(packet);
+      methods.push(method);
+      const data = JSON.stringify({ id, result: {} });
+      queueMicrotask(() => this.dispatchEvent(Object.assign(new Event("message"), { data })));
+    }
+    close() {
+      this.dispatchEvent(new Event("close"));
+    }
+  };
+  mirror._probe = async () => ({ Browser: "fixture" });
+  mirror._listPages = async () => [{ id: "fixture", url: "about:blank", webSocketDebuggerUrl: "ws://fixture.invalid" }];
+  assert.equal(await mirror._ensureConnected(), true);
+  assert.deepEqual(methods.filter(method => method.endsWith(".enable")), ["Page.enable"]);
+});
+
 test("鼠标坐标按视口反归一化，越界被夹住", () => {
   const { mirror, calls } = stubMirror();
   mirror.dispatchInput([

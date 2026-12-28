@@ -1,3 +1,4 @@
+// src/foundation/platform/scrollbar.ts
 function onScrollbar(point, box) {
   const { x, y } = point;
   const { borders } = box;
