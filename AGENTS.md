@@ -33,3 +33,5 @@ node .claude/skills/verify/scripts/verify-offline.mjs check
 提交前检查全套结果。只有 Node 和 shell 两部分都通过才可报全量通过，`node-check` 仅是子集。临时例外必须有人工批准、原因和到期日。
 
 改动形式化覆盖的源码时，按[对应子系统](docs/verification/state-machines.md)复核模型、合同和突变，禁止只刷新摘要来消除漂移。
+
+立项、重构或架构分岔前按需读取：[设计原则](docs/engineering/design-principles.md) · [项目目标](docs/engineering/project-goals.md) · [实证前置](docs/engineering/empirical-research.md) · [历史 Eval](docs/engineering/principle-evals.md)。
