@@ -717,3 +717,20 @@ test("clearRisk 幂等，重复解除不报错", () => {
   assert.equal(mirror.state.risk, null);
   assert.equal(mirror.state.error, null);
 });
+
+test("启动超时报错按当前源名提示 profile（boss 与 liepin）", async () => {
+  for (const [name, port, match] of [
+    ["boss", 53470, /zhipin\.com/i],
+    ["liepin", 53471, /liepin\.com/i]
+  ]) {
+    const mirror = new BrowserMirror({ name, port, match });
+    mirror._ensureConnected = async () => false;
+    mirror.state.launching = true;
+    mirror._launchingSince = Date.now() - 20000;
+    await mirror.tick();
+    assert.equal(mirror.state.launching, false);
+    assert.match(mirror.state.error, new RegExp(`端口 ${port} 未就绪`));
+    assert.match(mirror.state.error, new RegExp(`${name} profile`));
+    mirror.dispose();
+  }
+});
