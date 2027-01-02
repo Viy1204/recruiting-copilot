@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildSnapshot, CANONICAL_LEDGER_STATUSES, candidateStatus, createRun, KNOWN_ROLE_STATUSES, LEDGER_COLUMNS, MAX_RUN_RESULTS,
-  parseRoleStatus, readCandidates, readConfig, readRoles, readRoleTable, ROLE_ID_PATTERN, ROLE_PRIORITIES, ROLE_SCOPES,
+  parseCSV, parseRawCSV, parseRawCSVRows, parseRoleStatus, readCandidates, readConfig, readRoles, readRoleTable, ROLE_ID_PATTERN, ROLE_PRIORITIES, ROLE_SCOPES,
   runSummary, searchCandidates, selectRole, selectRoles, selectTask, stageForStatus, summarizeRunResults,
   TERMINAL_STAGE_IDS, transitionRun, validateRun
 } from '../skills/recruit-board/model.mjs';
@@ -799,4 +799,19 @@ test('readRoleTable 与 buildSnapshot 在空行或非表格断行时恢复后续
     nonBlankBreakLines: [],
     trailingRows: 0
   });
+});
+
+test('parseRawCSV 与 parseRawCSVRows 支持任意表头、BOM、引号内换行与精确源行号，同时保持 parseCSV 严格九列校验', () => {
+  const raw = '\uFEFFName,Role,Notes\r\n"Alice, A",UE-TA,"第一行\r\n第二行"\r\nBob,"Client ""Dev""",ok\r\n';
+  const rows = parseRawCSV(raw);
+  assert.deepEqual(rows, [
+    ['Name', 'Role', 'Notes'],
+    ['Alice, A', 'UE-TA', '第一行\r\n第二行'],
+    ['Bob', 'Client "Dev"', 'ok']
+  ]);
+  const withLines = parseRawCSVRows(raw);
+  assert.deepEqual(withLines.map(entry => entry.line), [1, 2, 4]);
+  assert.throws(() => parseCSV(raw), /CSV 表头必须按约定排列九列/);
+  assert.throws(() => parseRawCSV('a,"unterminated'), /引号未闭合/);
+  assert.throws(() => parseRawCSV('a,"b"c'), /引号格式错误/);
 });

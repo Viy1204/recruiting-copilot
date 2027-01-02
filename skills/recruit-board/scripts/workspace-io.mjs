@@ -223,6 +223,54 @@ export async function readSafeWorkspaceFile(
   return { status: 'ok', file: inspected.target, info: inspected.info, bytes, ...decoded };
 }
 
+export async function readExternalTextFile(
+  inputPath,
+  {
+    maxBytes = MAX_FILE_BYTES,
+    label = '导入文件',
+    missingCode = 'LEDGER_IMPORT_FILE_NOT_FOUND',
+    tooLargeCode = 'LEDGER_FILE_TOO_LARGE',
+    encodingCode = 'LEDGER_ENCODING_INVALID',
+    unreadableCode = 'LEDGER_IMPORT_FILE_INVALID'
+  } = {}
+) {
+  const rawPath = typeof inputPath === 'string' ? inputPath.trim() : '';
+  if (!rawPath) {
+    throw ioError(unreadableCode, `${label}路径不能为空`, 400);
+  }
+  const resolved = path.resolve(rawPath);
+  let handle;
+  try {
+    handle = await open(resolved, constants.O_RDONLY);
+  } catch (error) {
+    if (error.code === 'ENOENT') {
+      throw ioError(missingCode, `${label}不存在`, 404);
+    }
+    throw ioError(unreadableCode, `无法打开${label}`, 400);
+  }
+  let bytes;
+  try {
+    const opened = await handle.stat();
+    if (!opened.isFile()) {
+      throw ioError(unreadableCode, `${label}必须是普通文件`, 400);
+    }
+    if (opened.size > maxBytes) {
+      throw ioError(tooLargeCode, `${label}超过读取大小上限`, 422);
+    }
+    bytes = await handle.readFile();
+  } finally {
+    await handle.close();
+  }
+  if (bytes.length > maxBytes) {
+    throw ioError(tooLargeCode, `${label}超过读取大小上限`, 422);
+  }
+  if (bytes.includes(0x00)) {
+    throw ioError(encodingCode, `${label}包含二进制内容，请提供 UTF-8 文本 CSV 文件`, 422);
+  }
+  const text = decodeUTF8Strict(bytes, { label, code: encodingCode, status: 422, stripBom: true });
+  return { file: resolved, bytes, text };
+}
+
 /**
  * @param {string} root
  * @param {string} inputPath

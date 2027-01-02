@@ -132,6 +132,21 @@ sh skills/recruit-init/scripts/register-workspace-skills.sh <workspace>
 然后**逐个岗位**走 `skills/recruit-grill/SKILL.md` 的流程（一次只梳理一个岗位，梳理完一个再下一个）。
 用户如果说"今天先梳理一个，其他改天"，尊重——CONTEXT 里留着"待梳理"状态即可。
 
+### 可选：批量导入已有候选人台账（CSV 迁移）
+
+如果用户已有历史招聘表或外部 ATS 导出的 CSV，在岗位登记到 `CONTEXT.md` 后，主动询问是否需要把已有候选人批量导入 `02-sourcing/dedup-ledger.csv`，避免后续重复触达：
+
+1. **先预演（不修改任何文件）**，确认列映射、岗位解析与重复/终态拦截情况：
+   ```bash
+   node skills/recruit-board/scripts/ledger.mjs import --workspace "<workspace>" --file "<外部CSV路径>" [--map "源列=目标列,..."] [--default-role "<role_id或岗位名>"] [--default-status "<标准状态>"] [--on-duplicate skip|update|error] --dry-run
+   ```
+   - 命令会自动识别常见中英文表头（如 `Name`/`Role`/`Status`/`Background`/`Rating`/`Notes` 以及标准九列中文名），也可通过 `--map`（JSON 对象或逗号分隔 `source=target`）自定义映射。
+2. 把 JSON 预览中的统计（`inserted` / `updated` / `skipped` / `blocked` / `errors`）及逐行诊断汇报给用户确认；已处于终态（`ended` / `joined`）的记录默认受保护不会被覆盖（除非用户明确授权并传 `--force-update`）。
+3. 确认后去掉 `--dry-run` 执行正式导入，一次性原子写入并生成单份备份到 `runtime/recruit-board/backups/`：
+   ```bash
+   node skills/recruit-board/scripts/ledger.mjs import --workspace "<workspace>" --file "<外部CSV路径>" [--map "源列=目标列,..."] [--default-role "<role_id或岗位名>"] [--default-status "<标准状态>"] [--on-duplicate skip|update|error]
+   ```
+
 ## Step 4 收尾
 
 **假设用户不懂技术术语**：解释文件用途时说人话——CONTEXT.md 是"你的招聘标准手册，AI 每次干活前必读"，

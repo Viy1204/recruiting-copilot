@@ -8,7 +8,9 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CANONICAL_LEDGER_STATUSES, LEDGER_COLUMNS, parseCSV } from '../skills/recruit-board/model.mjs';
+import { MAX_FILE_BYTES } from '../skills/recruit-board/scripts/reader.mjs';
 import {
+  importCandidates,
   ledgerCLI,
   listStatuses,
   lookupCandidates,
@@ -444,4 +446,290 @@ test('未映射的历史自由文本终态（如 已排除-学院硬卡、初筛
   assert.equal(forced.action, 'update');
   assert.equal(forced.status, '观望');
   assert.equal(forced.previousStatus, '已排除-学院硬卡');
+});
+
+test('import 自动识别英文表头并在 dry-run 模式下预览且零写盘', async t => {
+  const existing = serializeCSV(
+    LEDGER_COLUMNS,
+    [['2', '合成已有', '客户端程序', '5年C++', 'A', '已回复', '20261001', '', '原备注']],
+    { bom: true, eol: '\r\n' }
+  );
+  const root = await createWorkspace(t, { csvBytes: Buffer.from(existing, 'utf8') });
+  const extDir = await mkdtemp(path.join(tmpdir(), 'recruit-import-csv-'));
+  t.after(() => rm(extDir, { recursive: true, force: true }));
+  const csvPath = path.join(extDir, 'ats-export.csv');
+  await writeFile(
+    csvPath,
+    '\uFEFFName,Role,Status,Background,Rating,Source,Notes,ExtraCol\r\n'
+    + 'Alice Wang,UE-TA,初筛通过,"6年UE5, Shader",⭐⭐⭐,ats-2026,"擅长渲染\r\n待约面",ignored\r\n'
+    + 'Bob Li,旧客户端岗,已沟通-待答复,4年Unity,A,ats-2026,可转UE,ignored\r\n',
+    'utf8'
+  );
+
+  const preview = await importCandidates({ workspace: root, file: csvPath, dryRun: true });
+  assert.equal(preview.ok, true);
+  assert.equal(preview.dryRun, true);
+  assert.equal(preview.committed, false);
+  assert.equal(preview.backup, null);
+  assert.deepEqual(preview.totals, { total: 2, inserted: 2, updated: 0, skipped: 0, blocked: 0, errors: 0 });
+  assert.equal(preview.columnMapping.name, 'Name');
+  assert.equal(preview.columnMapping.role, 'Role');
+  assert.equal(preview.columnMapping.status, 'Status');
+  assert.equal(preview.columnMapping.bg, 'Background');
+  assert.equal(preview.columnMapping.rating, 'Rating');
+  assert.equal(preview.columnMapping.round, 'Source');
+  assert.equal(preview.columnMapping.note, 'Notes');
+  assert.deepEqual(preview.unmappedHeaders, ['ExtraCol']);
+  assert.deepEqual(preview.rows.map(r => [r.line, r.action, r.seq, r.canonicalRole, r.status]), [
+    [2, 'insert', '3', '技术美术TA（UE5）', '初筛通过'],
+    [4, 'insert', '4', '客户端程序', '已沟通-待答复']
+  ]);
+
+  assert.equal(await readFile(path.join(root, '02-sourcing/dedup-ledger.csv'), 'utf8'), existing);
+  assert.equal((await readdir(root)).includes('runtime'), false);
+});
+
+test('import 支持 JSON 与 source=target 的 --map、部分映射混合自动识别、默认岗位与默认状态', async t => {
+  const root = await createWorkspace(t);
+  const extDir = await mkdtemp(path.join(tmpdir(), 'recruit-import-map-'));
+  t.after(() => rm(extDir, { recursive: true, force: true }));
+
+  const csv1 = path.join(extDir, 'custom-json.csv');
+  await writeFile(
+    csv1,
+    '候选人名,目标职位,备注信息\n合成甲,UE-TA,来自猎头\n合成乙,,使用默认岗\n',
+    'utf8'
+  );
+  const res1 = await importCandidates({
+    workspace: root,
+    file: csv1,
+    map: '{"候选人名":"name","目标职位":"role","备注信息":"备注"}',
+    defaultRole: 'CLIENT-DEV',
+    defaultStatus: '待初筛'
+  });
+  assert.equal(res1.ok, true);
+  assert.equal(res1.committed, true);
+  assert.deepEqual(res1.totals, { total: 2, inserted: 2, updated: 0, skipped: 0, blocked: 0, errors: 0 });
+
+  const csv2 = path.join(extDir, 'custom-pairs.csv');
+  await writeFile(
+    csv2,
+    'Full_Candidate,Stage_Col,Background\n合成丙,已约谈,7年TA\n',
+    'utf8'
+  );
+  const res2 = await ledgerCLI([
+    'import', '--workspace', root, '--file', csv2,
+    '--map', 'Full_Candidate=name,Stage_Col=status',
+    '--default-role-id', 'UE-TA'
+  ]);
+  assert.equal(res2.ok, true);
+  assert.equal(res2.columnMapping.bg, 'Background');
+  assert.deepEqual(res2.totals, { total: 1, inserted: 1, updated: 0, skipped: 0, blocked: 0, errors: 0 });
+
+  const parsed = parseCSV(await readFile(path.join(root, '02-sourcing/dedup-ledger.csv'), 'utf8'));
+  assert.deepEqual(parsed.map(r => [r[0], r[1], r[2], r[3], r[5], r[8]]), [
+    ['1', '合成甲', '技术美术TA（UE5）', '', '待初筛', '来自猎头'],
+    ['2', '合成乙', '客户端程序', '', '待初筛', '使用默认岗'],
+    ['3', '合成丙', '技术美术TA（UE5）', '7年TA', '已约谈', '']
+  ]);
+});
+
+test('import 终态保护默认阻止覆盖（含自定义终态与历史终态），--force-update 可覆盖并保留原 rawRole', async t => {
+  const existing = serializeCSV(
+    LEDGER_COLUMNS,
+    [
+      ['1', '合成拒', '旧岗位名', '5年UE', 'B', '已排除', 'R1', '', '原淘汰'],
+      ['2', '合成入职', '客户端程序', '6年C++', 'A', '已入职', 'R1', '', '已入职'],
+      ['3', '合成弃', '旧岗位名', '4年UE', 'B', '已放弃-offer后未入职', 'R1', '', '薪资'],
+      ['4', '合成活', '旧岗位名', '5年UE', 'A', '已回复', 'R1', '', '活跃中']
+    ],
+    { bom: true, eol: '\r\n' }
+  );
+  const root = await createWorkspace(t, { csvBytes: Buffer.from(existing, 'utf8') });
+  const extDir = await mkdtemp(path.join(tmpdir(), 'recruit-import-term-'));
+  t.after(() => rm(extDir, { recursive: true, force: true }));
+  const csvPath = path.join(extDir, 'reimport.csv');
+  await writeFile(
+    csvPath,
+    'Name,Role,Status,Notes\n'
+    + '合成拒,UE-TA,待初筛,再次导入\n'
+    + '合成入职,CLIENT-DEV,待初筛,再次导入\n'
+    + '合成弃,UE-TA,待初筛,再次导入\n'
+    + '合成活,UE-TA,已约谈,推进一面\n',
+    'utf8'
+  );
+
+  const blockedRes = await importCandidates({
+    workspace: root,
+    file: csvPath,
+    onDuplicate: 'update'
+  });
+  assert.equal(blockedRes.ok, true);
+  assert.equal(blockedRes.committed, true);
+  assert.deepEqual(blockedRes.totals, { total: 4, inserted: 0, updated: 1, skipped: 0, blocked: 3, errors: 0 });
+  assert.deepEqual(
+    blockedRes.rows.filter(r => r.action === 'blocked').map(r => [r.line, r.name, r.code]),
+    [
+      [2, '合成拒', 'LEDGER_TERMINAL_BLOCKED'],
+      [3, '合成入职', 'LEDGER_TERMINAL_BLOCKED'],
+      [4, '合成弃', 'LEDGER_TERMINAL_BLOCKED']
+    ]
+  );
+
+  const afterBlocked = parseCSV(await readFile(path.join(root, '02-sourcing/dedup-ledger.csv'), 'utf8'));
+  assert.equal(afterBlocked[0][5], '已排除');
+  assert.equal(afterBlocked[1][5], '已入职');
+  assert.equal(afterBlocked[2][5], '已放弃-offer后未入职');
+  assert.equal(afterBlocked[3][2], '旧岗位名');
+  assert.equal(afterBlocked[3][5], '已约谈');
+  assert.equal(afterBlocked[3][8], '活跃中；推进一面');
+
+  const forcedRes = await importCandidates({
+    workspace: root,
+    file: csvPath,
+    onDuplicate: 'update',
+    forceUpdate: true
+  });
+  assert.equal(forcedRes.ok, true);
+  assert.deepEqual(forcedRes.totals, { total: 4, inserted: 0, updated: 4, skipped: 0, blocked: 0, errors: 0 });
+  const afterForced = parseCSV(await readFile(path.join(root, '02-sourcing/dedup-ledger.csv'), 'utf8'));
+  assert.equal(afterForced[0][2], '旧岗位名');
+  assert.equal(afterForced[0][5], '待初筛');
+  assert.equal(afterForced[1][5], '待初筛');
+  assert.equal(afterForced[2][5], '待初筛');
+});
+
+test('import 重复策略 skip / update / error 覆盖文件内重复与台账重复，error 模式零写盘', async t => {
+  const existing = serializeCSV(
+    LEDGER_COLUMNS,
+    [['1', '合成旧人', '客户端程序', '5年', 'A', '已回复', 'R1', '', '旧备注']],
+    { bom: true, eol: '\r\n' }
+  );
+  const root = await createWorkspace(t, { csvBytes: Buffer.from(existing, 'utf8') });
+  const extDir = await mkdtemp(path.join(tmpdir(), 'recruit-import-dup-'));
+  t.after(() => rm(extDir, { recursive: true, force: true }));
+  const csvPath = path.join(extDir, 'dups.csv');
+  await writeFile(
+    csvPath,
+    'Name,Role,Status,Background,Notes\n'
+    + '合成旧人,CLIENT-DEV,已约谈,5年更新,新备注\n'
+    + '合成新人,UE-TA,待初筛,3年UE,第一条\n'
+    + '合成新人,技术美术TA（UE5）,已回复,,第二条\n',
+    'utf8'
+  );
+
+  const errRes = await importCandidates({ workspace: root, file: csvPath, onDuplicate: 'error' });
+  assert.equal(errRes.ok, false);
+  assert.equal(errRes.committed, false);
+  assert.equal(errRes.backup, null);
+  assert.deepEqual(errRes.totals, { total: 3, inserted: 1, updated: 0, skipped: 0, blocked: 0, errors: 2 });
+  assert.equal(await readFile(path.join(root, '02-sourcing/dedup-ledger.csv'), 'utf8'), existing);
+
+  const skipRes = await importCandidates({ workspace: root, file: csvPath, onDuplicate: 'skip' });
+  assert.equal(skipRes.ok, true);
+  assert.equal(skipRes.committed, true);
+  assert.deepEqual(skipRes.totals, { total: 3, inserted: 1, updated: 0, skipped: 2, blocked: 0, errors: 0 });
+  const afterSkip = parseCSV(await readFile(path.join(root, '02-sourcing/dedup-ledger.csv'), 'utf8'));
+  assert.equal(afterSkip.length, 2);
+  assert.equal(afterSkip[0][5], '已回复');
+  assert.equal(afterSkip[1][5], '待初筛');
+
+  const root2 = await createWorkspace(t, { csvBytes: Buffer.from(existing, 'utf8') });
+  const updRes = await importCandidates({ workspace: root2, file: csvPath, onDuplicate: 'update' });
+  assert.equal(updRes.ok, true);
+  assert.equal(updRes.committed, true);
+  assert.deepEqual(updRes.totals, { total: 3, inserted: 1, updated: 2, skipped: 0, blocked: 0, errors: 0 });
+  const afterUpd = parseCSV(await readFile(path.join(root2, '02-sourcing/dedup-ledger.csv'), 'utf8'));
+  assert.equal(afterUpd.length, 2);
+  assert.equal(afterUpd[0][5], '已约谈');
+  assert.equal(afterUpd[0][8], '旧备注；新备注');
+  assert.equal(afterUpd[1][3], '3年UE');
+  assert.equal(afterUpd[1][5], '已回复');
+  assert.equal(afterUpd[1][8], '第一条；第二条');
+});
+
+test('import 批量 200 行单次原子写入且仅产生一份备份，并记录非法行源行号诊断', async t => {
+  const existing = serializeCSV(
+    LEDGER_COLUMNS,
+    [['10', '合成基线', '客户端程序', '5年', 'A', '已回复', 'R0', '', '']],
+    { bom: true, eol: '\r\n' }
+  );
+  const root = await createWorkspace(t, { csvBytes: Buffer.from(existing, 'utf8') });
+  const extDir = await mkdtemp(path.join(tmpdir(), 'recruit-import-bulk-'));
+  t.after(() => rm(extDir, { recursive: true, force: true }));
+  const csvPath = path.join(extDir, 'bulk-200.csv');
+
+  const lines = ['Name,Role,Status,Background'];
+  for (let i = 1; i <= 200; i++) {
+    lines.push(`候选人${i},UE-TA,待初筛,背景${i}`);
+  }
+  lines.push(',UE-TA,待初筛,缺姓名');
+  lines.push('未知岗人选,NO-ROLE,待初筛,背景');
+  lines.push('未知状态人选,UE-TA,非法自由状态,背景');
+  await writeFile(csvPath, `${lines.join('\n')}\n`, 'utf8');
+
+  const res = await importCandidates({ workspace: root, file: csvPath });
+  assert.equal(res.ok, true);
+  assert.equal(res.committed, true);
+  assert.deepEqual(res.totals, { total: 203, inserted: 200, updated: 0, skipped: 0, blocked: 0, errors: 3 });
+  assert.deepEqual(
+    res.rows.filter(r => r.action === 'error').map(r => [r.line, r.code]),
+    [
+      [202, 'ROW_NAME_MISSING'],
+      [203, 'LEDGER_ROLE_UNKNOWN'],
+      [204, 'LEDGER_STATUS_INVALID']
+    ]
+  );
+
+  const backups = await readdir(path.join(root, 'runtime/recruit-board/backups'));
+  assert.equal(backups.length, 1);
+  const parsed = parseCSV(await readFile(path.join(root, '02-sourcing/dedup-ledger.csv'), 'utf8'));
+  assert.equal(parsed.length, 201);
+  assert.equal(parsed[1][0], '11');
+  assert.equal(parsed[200][0], '210');
+});
+
+test('import 拒绝超大文件、二进制文件与无效编码，且 CLI 子进程脱敏路径并遵守退出码', async t => {
+  const existing = serializeCSV(LEDGER_COLUMNS, [], { bom: true, eol: '\r\n' });
+  const root = await createWorkspace(t, { csvBytes: Buffer.from(existing, 'utf8') });
+  const extDir = await mkdtemp(path.join(tmpdir(), 'recruit-import-guard-'));
+  t.after(() => rm(extDir, { recursive: true, force: true }));
+
+  const binaryPath = path.join(extDir, 'binary.csv');
+  await writeFile(binaryPath, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff]));
+  await assert.rejects(
+    importCandidates({ workspace: root, file: binaryPath }),
+    error => error.code === 'LEDGER_ENCODING_INVALID' && error.status === 422
+  );
+
+  const bigPath = path.join(extDir, 'too-large.csv');
+  await writeFile(bigPath, Buffer.alloc(MAX_FILE_BYTES + 16, 0x61));
+  await assert.rejects(
+    importCandidates({ workspace: root, file: bigPath }),
+    error => error.code === 'LEDGER_FILE_TOO_LARGE' && error.status === 422
+  );
+
+  const cliBin = await runCli(['import', '--workspace', root, '--file', binaryPath]);
+  assert.equal(cliBin.exitCode, 1);
+  assert.equal(JSON.parse(cliBin.stderr).error.code, 'LEDGER_ENCODING_INVALID');
+  assert.equal(cliBin.stderr.includes(root), false);
+  assert.equal(cliBin.stderr.includes(binaryPath), false);
+
+  const dupCsv = path.join(extDir, 'cli-dup.csv');
+  await writeFile(dupCsv, 'Name,Role,Status\n甲,UE-TA,待初筛\n甲,UE-TA,已回复\n', 'utf8');
+
+  const cliDry = await runCli(['import', '--workspace', root, '--file', dupCsv, '--on-duplicate', 'error', '--dry-run']);
+  assert.equal(cliDry.exitCode, 0);
+  assert.equal(JSON.parse(cliDry.stdout).totals.errors, 1);
+  assert.equal((await readdir(root)).includes('runtime'), false);
+
+  const cliErr = await runCli(['import', '--workspace', root, '--file', dupCsv, '--on-duplicate', 'error']);
+  assert.equal(cliErr.exitCode, 2);
+  assert.equal(JSON.parse(cliErr.stdout).ok, false);
+  assert.equal(JSON.parse(cliErr.stdout).committed, false);
+  assert.equal(JSON.parse(cliErr.stdout).backup, null);
+
+  assert.equal(await readFile(path.join(root, '02-sourcing/dedup-ledger.csv'), 'utf8'), existing);
+  const rbEntries = await readdir(path.join(root, 'runtime/recruit-board'));
+  assert.equal(rbEntries.includes('backups'), false);
 });

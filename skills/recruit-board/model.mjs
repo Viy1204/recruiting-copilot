@@ -51,21 +51,35 @@ export const stageForStatus = (value, statusStages = {}) => {
 };
 const diagnostic = (code, source, message, level = 'warning') => ({ code, source, level, message });
 
-export function parseCSV(text) {
+export function parseRawCSVRows(text) {
   if (typeof text !== 'string') throw new Error('CSV 内容必须是文本');
   text = text.replace(/^\uFEFF/, '');
   const rows = [];
-  let row = [], field = '', quoted = false, closed = false, rowPresent = false, line = 1;
+  let row = [], field = '', quoted = false, closed = false, rowPresent = false, line = 1, rowStartLine = null;
   const fieldEnd = () => { row.push(field); field = ''; closed = false; };
-  const rowEnd = () => { fieldEnd(); if (rowPresent || row.length > 1 || row.some(cell => cell !== '')) rows.push(row); row = []; rowPresent = false; };
+  const rowEnd = () => {
+    fieldEnd();
+    if (rowPresent || row.length > 1 || row.some(cell => cell !== '')) {
+      rows.push({ line: rowStartLine ?? line, cells: row });
+    }
+    row = [];
+    rowPresent = false;
+    rowStartLine = null;
+  };
   for (let i = 0; i < text.length; i++) {
     const char = text[i];
-    if (char !== '\r' && char !== '\n') rowPresent = true;
+    if (char !== '\r' && char !== '\n') {
+      rowPresent = true;
+      if (rowStartLine === null) rowStartLine = line;
+    }
     if (quoted) {
       if (char === '"') {
         if (text[i + 1] === '"') { field += '"'; i++; }
         else { quoted = false; closed = true; }
-      } else { field += char; if (char === '\n') line++; }
+      } else {
+        field += char;
+        if (char === '\n' || (char === '\r' && text[i + 1] !== '\n')) line++;
+      }
     } else if (char === ',') fieldEnd();
     else if (char === '\n' || char === '\r') {
       rowEnd();
@@ -79,6 +93,15 @@ export function parseCSV(text) {
   }
   if (quoted) throw new Error(`CSV 第 ${line} 行引号未闭合`);
   if (row.length || field !== '' || closed) rowEnd();
+  return rows;
+}
+
+export function parseRawCSV(text) {
+  return parseRawCSVRows(text).map(entry => entry.cells);
+}
+
+export function parseCSV(text) {
+  const rows = parseRawCSV(text);
   if (!rows.length) throw new Error('CSV 缺少九列表头');
   if (rows[0].length !== 9 || rows[0].some((cell, i) => cell.trim() !== LEDGER_COLUMNS[i])) {
     throw new Error('CSV 表头必须按约定排列九列');
