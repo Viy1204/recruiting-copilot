@@ -6,6 +6,7 @@ import { assertRunId } from '../model.mjs';
 import { readCandidateArchives } from './records.mjs';
 import { resolveWorkspace, insideWorkspace, MAX_FILE_BYTES } from './reader.mjs';
 import { boardDirectory, withItemLock } from './storage.mjs';
+import { decodeTextWithMeta } from './text-encoding.mjs';
 
 const columns = ['事件ID', '发生时间', '类型', '事实', '依据', '预约时段', '面试官', '来源任务'];
 const header = '\n## 进展记录\n\n| ' + columns.join(' | ') + ' |\n|' + columns.map(() => '---').join('|') + '|\n';
@@ -117,9 +118,9 @@ export async function recordCandidateEvent({ workspace, candidateId, documentId,
     const file = path.join(root, relative), resolved = await realpath(file), info = await lstat(file);
     if (!insideWorkspace(root, resolved) || !info.isFile() || info.isSymbolicLink()) throw failure('PROGRESS_SOURCE_UNAVAILABLE', '面试档案必须是工作区内普通文件');
     const before = await readFile(file);
-    const encoding = before[0] === 0xff && before[1] === 0xfe ? 'utf-16le' : before[0] === 0xfe && before[1] === 0xff ? 'utf-16be' : 'utf-8';
-    if (encoding !== 'utf-8') throw failure('PROGRESS_SOURCE_UNAVAILABLE', '事件写入暂要求 UTF-8 档案，未覆盖原文件编码');
-    if (new TextDecoder('utf-8', { fatal: true }).decode(before) !== source.text) throw failure('PROGRESS_EVENT_CONFLICT', '面试档案在读取后已变化，请重新核对', 409);
+    const decoded = decodeTextWithMeta(before, { label: '面试档案', code: 'PROGRESS_SOURCE_UNAVAILABLE', status: 422 });
+    if (decoded.encoding !== 'utf8') throw failure('PROGRESS_SOURCE_UNAVAILABLE', '事件写入暂要求 UTF-8 档案，未覆盖原文件编码');
+    if (decoded.text !== source.text) throw failure('PROGRESS_EVENT_CONFLICT', '面试档案在读取后已变化，请重新核对', 409);
     const line = '| ' + [requested.eventKey, requested.timePrecision === 'day' ? requested.occurredAt.slice(0, 10) : requested.occurredAt, requested.type, requested.text, requested.evidence, requested.slot, requested.interviewer, requested.runId].map(cell).join(' | ') + ' |\n';
     let next;
     if (/^##\s+进展记录\s*$/m.test(source.text)) {

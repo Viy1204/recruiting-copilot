@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { assertRunId, buildSnapshot } from '../model.mjs';
 import { overviewSummary, readWorkspaceOverview } from './overview.mjs';
+import { decodeTextWithMeta } from './text-encoding.mjs';
 
 export const MAX_FILE_BYTES = 4 * 1024 * 1024;
 export const workspaceKeyForRoot = root => createHash('sha256').update(root).digest('hex');
@@ -23,8 +24,7 @@ export async function readSource(root, relative) {
     if (!info.isFile() || info.size > MAX_FILE_BYTES) return { status: 'error' };
     const bytes = await readFile(file);
     if (bytes.length > MAX_FILE_BYTES) return { status: 'error' };
-    const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
-    const text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
+    const { text } = decodeTextWithMeta(bytes, { label: relative });
     return { status: 'ok', text, updatedAt: info.mtime.toISOString(), revision: relative === 'CONTEXT.md' ? createHash('sha256').update(bytes).digest('hex') : undefined };
   } catch (error) {
     return { status: error.code === 'ENOENT' ? 'missing' : 'error' };

@@ -5,7 +5,12 @@ import { linkDir, tryLinkFile } from './helpers/symlink.mjs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import {
+  decodeTextWithMeta as decodeTextWithMetaLeaf,
+  decodeUTF8Strict as decodeUTF8StrictLeaf
+} from '../skills/recruit-board/scripts/text-encoding.mjs';
+import {
   decodeTextWithMeta,
+  decodeUTF8Strict,
   ensureSafeDirectory,
   inspectRelativePath,
   readSafeWorkspaceFile,
@@ -92,6 +97,9 @@ test('readWorkspaceInputJSON 按工作区 root 解析相对路径、去 UTF-8 BO
 });
 
 test('decodeTextWithMeta 无损保留 UTF-8 BOM 与 UTF-16LE/BE 编码', () => {
+  assert.equal(decodeTextWithMeta, decodeTextWithMetaLeaf);
+  assert.equal(decodeUTF8Strict, decodeUTF8StrictLeaf);
+
   const utf8Bom = Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('你好\r\n', 'utf8')]);
   const d8 = decodeTextWithMeta(utf8Bom);
   assert.equal(d8.text, '你好\r\n');
@@ -101,6 +109,21 @@ test('decodeTextWithMeta 无损保留 UTF-8 BOM 与 UTF-16LE/BE 编码', () => {
   const d16 = decodeTextWithMeta(utf16le);
   assert.equal(d16.text, '测试');
   assert.deepEqual(d16.encode('更新'), Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('更新', 'utf16le')]));
+
+  const beBody = Buffer.from('归档', 'utf16le');
+  beBody.swap16();
+  const utf16be = Buffer.concat([Buffer.from([0xfe, 0xff]), beBody]);
+  const d16be = decodeTextWithMeta(utf16be);
+  assert.equal(d16be.encoding, 'utf16be');
+  assert.equal(d16be.text, '归档');
+  const nextBeBody = Buffer.from('变更', 'utf16le');
+  nextBeBody.swap16();
+  assert.deepEqual(d16be.encode('变更'), Buffer.concat([Buffer.from([0xfe, 0xff]), nextBeBody]));
+
+  assert.throws(
+    () => decodeTextWithMeta(Buffer.from([0xff, 0xfe, 0x00]), { label: '岗位配置', code: 'CONTEXT_ENCODING', status: 400 }),
+    error => error.code === 'CONTEXT_ENCODING' && error.status === 400
+  );
 });
 
 test('writeAtomicFile 在 sync 后、rename 前执行 beforeRename 复验并在失败时清理临时文件', async t => {

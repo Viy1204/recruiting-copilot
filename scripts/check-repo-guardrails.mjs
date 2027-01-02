@@ -25,6 +25,13 @@ const LEGACY_IO_SCRIPTS = new Set([
   'vendor-ui-sdk-core.mjs'
 ]);
 
+const ALLOWED_TEXT_DECODER_SCRIPTS = new Set([
+  'text-encoding.mjs',
+  'connect.mjs',
+  'results.mjs',
+  'storage.mjs'
+]);
+
 const REGISTERED_LOCK_LITERALS = new Set([
   'context.lock',
   'ledger.lock',
@@ -103,7 +110,9 @@ function checkFilesystemUse(root, today, violations, tests) {
     : 'Use the safe file and decoding helpers in workspace-io.mjs.';
   for (const file of walkFiles(dir, (_, name) => /\.(?:mjs|cjs|js)$/.test(name))) {
     const local = toPosix(path.relative(dir, file));
-    if (tests ? local === 'helpers/symlink.mjs' : LEGACY_IO_SCRIPTS.has(local)) continue;
+    const skipFs = tests ? local === 'helpers/symlink.mjs' : LEGACY_IO_SCRIPTS.has(local);
+    const skipDecoder = tests ? local === 'helpers/symlink.mjs' : ALLOWED_TEXT_DECODER_SCRIPTS.has(local);
+    if (skipFs && skipDecoder) continue;
     const rel = toPosix(path.relative(root, file));
     const source = readFileSync(file, 'utf8');
     const lines = source.split(/\r?\n/);
@@ -117,27 +126,31 @@ function checkFilesystemUse(root, today, violations, tests) {
     };
     const code = source.replace(/'[^'\n]*'|"[^"\n]*"|`[^`]*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
       token => token.startsWith('/') ? token.replace(/[^\n]/g, ' ') : token);
-    const namespaces = new Set();
-    const forbidden = new RegExp('\\b(?:' + methods + ')(?:Sync)?\\b');
-    const imports = /^\s*import\s*([^;'"]+?)\s*from\s*['"](?:node:)?fs(?:\/promises)?['"]/gm;
-    const requires = /(?:const|let|var)\s+([\w$]+|\{[^}]+\})\s*=\s*(?:await\s+)?(?:import|require)\(\s*['"](?:node:)?fs(?:\/promises)?['"]\s*\)/g;
-    for (const match of [...code.matchAll(imports), ...code.matchAll(requires)]) {
-      const clause = match[1];
-      const bad = forbidden.exec(clause);
-      if (bad) mark(match.index + match[0].indexOf(clause) + bad.index);
-      const name = /^([\w$]+)/.exec(clause);
-      if (name) namespaces.add(name[1]);
-      for (const [, alias] of clause.matchAll(/(?:\*\s+as|\bpromises\s*(?:as|:))\s*([\w$]+)/g)) namespaces.add(alias);
-      if (/\bpromises\b/.test(clause)) namespaces.add('promises');
+    if (!skipFs) {
+      const namespaces = new Set();
+      const forbidden = new RegExp('\\b(?:' + methods + ')(?:Sync)?\\b');
+      const imports = /^\s*import\s*([^;'"]+?)\s*from\s*['"](?:node:)?fs(?:\/promises)?['"]/gm;
+      const requires = /(?:const|let|var)\s+([\w$]+|\{[^}]+\})\s*=\s*(?:await\s+)?(?:import|require)\(\s*['"](?:node:)?fs(?:\/promises)?['"]\s*\)/g;
+      for (const match of [...code.matchAll(imports), ...code.matchAll(requires)]) {
+        const clause = match[1];
+        const bad = forbidden.exec(clause);
+        if (bad) mark(match.index + match[0].indexOf(clause) + bad.index);
+        const name = /^([\w$]+)/.exec(clause);
+        if (name) namespaces.add(name[1]);
+        for (const [, alias] of clause.matchAll(/(?:\*\s+as|\bpromises\s*(?:as|:))\s*([\w$]+)/g)) namespaces.add(alias);
+        if (/\bpromises\b/.test(clause)) namespaces.add('promises');
+      }
+      const members = new RegExp('\\b([\\w$]+)(?:\\s*\\.\\s*promises)?\\s*(?:\\.\\s*|\\[\\s*["\\x27])(?:' + methods + ')(?:Sync)?\\b', 'g');
+      for (const match of code.matchAll(members)) {
+        if (namespaces.has(match[1])) mark(match.index);
+      }
     }
-    const members = new RegExp('\\b([\\w$]+)(?:\\s*\\.\\s*promises)?\\s*(?:\\.\\s*|\\[\\s*["\\x27])(?:' + methods + ')(?:Sync)?\\b', 'g');
-    for (const match of code.matchAll(members)) {
-      if (namespaces.has(match[1])) mark(match.index);
+    if (!skipDecoder) {
+      const calls = tests ? /\bsymlink(?:Sync)?\s*\(/g : /\bnew\s+TextDecoder\s*\(/g;
+      const withoutStrings = code.replace(/(['"`])(?:\\.|(?!\1)[^\\])*?\1/g, token => ' '.repeat(token.length));
+      for (const match of withoutStrings.matchAll(calls)) mark(match.index);
     }
-    const calls = tests ? /\bsymlink(?:Sync)?\s*\(/g : /\bnew\s+TextDecoder\s*\(/g;
-    const withoutStrings = code.replace(/(['"`])(?:\\.|(?!\1)[^\\])*?\1/g, token => ' '.repeat(token.length));
-    for (const match of withoutStrings.matchAll(calls)) mark(match.index);
-    if (!tests) {
+    if (!tests && !skipFs) {
       const escape = /\bpath\.(?:resolve|join)\s*\([^)]*,\s*['"`](?:\.\.(?:[\\/'"`])|[\\/]|[a-z]:[\\/])/gi;
       for (const match of code.matchAll(escape)) mark(match.index, 'workspace-path-isolation');
     }

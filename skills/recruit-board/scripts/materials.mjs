@@ -6,6 +6,7 @@ import { buildSnapshot } from '../model.mjs';
 import { insideWorkspace, MAX_FILE_BYTES, readSource, resolveWorkspace } from './reader.mjs';
 import { candidateKey, inspectDocument, materialCategory, materialKind, MATERIAL_CATEGORIES, MAX_DOCUMENTS, parseFilesConfig, readCandidateDetail } from './records.mjs';
 import { withItemLock } from './storage.mjs';
+import { decodeTextWithMeta } from './text-encoding.mjs';
 
 const CONFIG_PATH = '_shared/recruit-board.files.json';
 const MAX_OPTIONS = 300;
@@ -73,9 +74,8 @@ async function mapping(root) {
     if (bytesRead > MAX_FILE_BYTES || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs || bytesRead !== after.size) throw failure('MATERIALS_CONFIG_UNSAFE', '资料映射超过大小上限或在读取时发生变化', 409);
     bytes = buffer.subarray(0, bytesRead);
   } finally { await handle.close(); }
-  const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
   let text;
-  try { text = new TextDecoder(encoding, { fatal: true }).decode(bytes); }
+  try { ({ text } = decodeTextWithMeta(bytes, { label: '资料映射' })); }
   catch { throw failure('FILES_CONFIG_INVALID', '资料映射的文本编码无效', 503); }
   return { file, bytes, revision: revisionFor(bytes), value: parseFilesConfig(text), mode: info.mode & 0o777 };
 }
