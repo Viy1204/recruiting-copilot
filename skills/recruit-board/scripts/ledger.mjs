@@ -1,6 +1,6 @@
 import { open } from 'node:fs/promises';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import {
   CANONICAL_LEDGER_STATUSES,
@@ -24,6 +24,8 @@ import {
 } from './workspace-io.mjs';
 
 const CONTACTED_STAGES = new Set(['talking', 'decision', 'interview', 'offer', ...TERMINAL_STAGE_IDS]);
+
+export const ledgerRevision = bytes => createHash('sha256').update(bytes).digest('hex');
 
 const ledgerError = (code, message, status = 400, exitCode = 1) =>
   Object.assign(new Error(message), { code, status, exitCode });
@@ -291,12 +293,18 @@ export async function upsertCandidate({
   note,
   replaceNote = false,
   forceUpdate = false,
-  dryRun = false
+  dryRun = false,
+  expectedRevision,
+  updateOnly = false
 } = {}) {
   const root = await resolveSafeWorkspace(workspace);
   const candidateName = typeof name === 'string' ? name.trim() : '';
   if (!candidateName) {
     throw ledgerError('LEDGER_INPUT_INVALID', '必须提供非空候选人姓名 (--name)', 400);
+  }
+
+  if (expectedRevision !== undefined && (typeof expectedRevision !== 'string' || !/^[a-f0-9]{64}$/.test(expectedRevision))) {
+    throw ledgerError('LEDGER_INPUT_INVALID', '台账版本标识无效', 400);
   }
 
   const trimmedStatus = typeof status === 'string' ? status.trim() : '';
@@ -320,6 +328,11 @@ export async function upsertCandidate({
 
   const execute = async () => {
     const ledger = await readLedgerRows(root);
+    if (expectedRevision !== undefined) {
+      if (!ledger.exists || ledgerRevision(ledger.originalBytes) !== expectedRevision) {
+        throw ledgerError('LEDGER_CONFLICT', '台账在读取后已被修改，请重新加载候选详情后再保存', 409);
+      }
+    }
     const sameRoleMatches = [];
     const otherRoleMatches = [];
 
@@ -383,6 +396,9 @@ export async function upsertCandidate({
       targetRowNum = match.formatted.rowNum;
       nextRows = ledger.rows.map((row, index) => (index === match.index ? nextRow : row));
     } else {
+      if (updateOnly) {
+        throw ledgerError('CANDIDATE_NOT_FOUND', '当前台账中未找到这条候选记录', 404);
+      }
       action = 'insert';
       if (!nextBg) {
         throw ledgerError('LEDGER_INPUT_INVALID', '新增候选人必须提供 --bg（现职/背景）', 400);
@@ -460,6 +476,7 @@ export async function upsertCandidate({
       },
       otherRoleMatches,
       backup: null,
+      ledgerRevision: ledgerRevision(nextBytes),
       totalRows: nextRows.length
     };
 

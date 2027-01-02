@@ -25,7 +25,8 @@ export async function readSource(root, relative) {
     if (bytes.length > MAX_FILE_BYTES) return { status: 'error' };
     const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
     const text = new TextDecoder(encoding, { fatal: true }).decode(bytes);
-    return { status: 'ok', text, updatedAt: info.mtime.toISOString(), revision: relative === 'CONTEXT.md' ? createHash('sha256').update(bytes).digest('hex') : undefined };
+    const needsRevision = relative === 'CONTEXT.md' || relative === '02-sourcing/dedup-ledger.csv';
+    return { status: 'ok', text, updatedAt: info.mtime.toISOString(), revision: needsRevision ? createHash('sha256').update(bytes).digest('hex') : undefined };
   } catch (error) {
     return { status: error.code === 'ENOENT' ? 'missing' : 'error' };
   }

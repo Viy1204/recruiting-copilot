@@ -785,6 +785,21 @@ details[open] > summary .chevron { transform: rotate(180deg); }
 .record-evaluation > summary { padding-right: 12px; padding-left: 12px; color: var(--muted); }
 .record-evaluation[open] > summary { border-radius: 11px 11px 0 0; }
 .record-evaluation .record-facts { margin: 4px 12px; }
+.candidate-editor { display: grid; gap: 12px; margin: 12px 0 16px; padding: 14px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--subtle); }
+.candidate-editor-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.candidate-editor-field { display: grid; gap: 6px; min-width: 0; }
+.candidate-editor-field > label, .candidate-editor-label { color: var(--muted); font-size: var(--fs-meta); font-weight: 500; }
+.candidate-editor-field select, .candidate-editor-field input, .candidate-editor-field textarea { width: 100%; min-height: 40px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--r-xs); background: var(--surface); color: var(--fg); font: inherit; }
+.candidate-editor-field textarea { min-height: 76px; resize: vertical; line-height: 1.6; }
+.candidate-editor-note-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.candidate-editor-field .candidate-editor-note-mode { width: auto; min-height: 32px; padding: 4px 8px; font-size: var(--fs-meta); }
+.candidate-editor-current-note { margin: 0; font-size: var(--fs-meta); white-space: pre-wrap; overflow-wrap: anywhere; }
+.candidate-editor-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.candidate-editor-status { margin: 0; font-size: var(--fs-meta); }
+.candidate-editor-confirm { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--warn); border-radius: var(--r-sm); background: var(--warn-soft); color: var(--warn); font-size: var(--fs-meta); }
+.candidate-editor-confirm p { margin: 0; }
+.candidate-editor-reload { display: flex; align-items: center; gap: 8px; }
+@media (max-width: 520px) { .candidate-editor-grid { grid-template-columns: 1fr; } }
 .document-list { display: grid; gap: 8px; list-style: none; padding: 0; margin: 0; }
 .document-row { border: 1px solid var(--border); border-radius: var(--r-sm); padding: 12px; background: var(--subtle); overflow-wrap: anywhere; }
 .document-row > p:first-child { font-weight: 600; }
