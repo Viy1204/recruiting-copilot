@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -243,13 +243,35 @@ test('registerWorkspaceSkills links host adapters cleanly and preserves custom l
   assert.equal(first.created, 5);
   assert.equal(first.preserved, 1);
   assert.equal(first.preservedPaths.includes('.claude/skills/recruit-init'), true);
-  assert.equal(lstatSync(path.join(ws, '.agents', 'skills', 'recruit-init')).isSymbolicLink(), true);
-  assert.equal(readlinkSync(path.join(ws, '.agents', 'skills', 'recruit-init')), '../../skills/recruit-init');
+  const linkedSkillPath = path.join(ws, '.agents', 'skills', 'recruit-init');
+  assert.equal(lstatSync(linkedSkillPath).isSymbolicLink(), true);
+  assert.equal(realpathSync(linkedSkillPath), realpathSync(path.join(ws, 'skills', 'recruit-init')));
+  if (process.platform !== 'win32') {
+    assert.equal(readlinkSync(linkedSkillPath), '../../skills/recruit-init');
+  }
 
   const second = registerWorkspaceSkills(ws, { checkOnly: false });
   assert.equal(second.created, 0);
   assert.equal(second.unchanged, 5);
   assert.equal(second.preserved, 1);
+});
+
+test('registerWorkspaceSkills treats Windows absolute junction targets as unchanged while preserving custom links', async t => {
+  const ws = makeTempDir(t, 'setup-skills-win32-');
+  const customTarget = makeTempDir(t, 'setup-custom-win32-');
+  mkdirSync(path.join(ws, 'skills', 'recruit-init'), { recursive: true });
+  writeFileSync(path.join(ws, 'skills', 'recruit-init', 'SKILL.md'), '# init\n', 'utf8');
+  mkdirSync(path.join(ws, '.agents', 'skills'), { recursive: true });
+  mkdirSync(path.join(ws, '.claude', 'skills'), { recursive: true });
+  const absSkillTarget = realpathSync(path.join(ws, 'skills', 'recruit-init'));
+  await linkDir(absSkillTarget, path.join(ws, '.agents', 'skills', 'recruit-init'));
+  await linkDir(customTarget, path.join(ws, '.claude', 'skills', 'recruit-init'));
+
+  const result = registerWorkspaceSkills(ws, { checkOnly: true, platform: 'win32' });
+  assert.equal(result.unchanged, 1);
+  assert.equal(result.preserved, 1);
+  assert.equal(result.created, 1);
+  assert.deepEqual(result.preservedPaths, ['.claude/skills/recruit-init']);
 });
 
 test('runSetup executes end-to-end non-destructively and returns structured summary', async t => {

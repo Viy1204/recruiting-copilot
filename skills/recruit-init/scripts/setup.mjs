@@ -575,7 +575,7 @@ export function initWorkspaceSkeleton(workspaceDir, { repoRoot = REPO_ROOT, chec
   };
 }
 
-export function registerWorkspaceSkills(workspaceDir, { checkOnly = false } = {}) {
+export function registerWorkspaceSkills(workspaceDir, { checkOnly = false, platform = process.platform } = {}) {
   const resolved = path.resolve(workspaceDir);
   if (!existsSync(resolved) || !lstatSync(resolved).isDirectory()) {
     throw Object.assign(new Error(`Workspace does not exist: ${resolved}`), { code: 'WORKSPACE_MISSING' });
@@ -648,7 +648,8 @@ export function registerWorkspaceSkills(workspaceDir, { checkOnly = false } = {}
           const rawTarget = readlinkSync(dest).split(path.sep).join('/');
           let resolvedDest = null;
           try { resolvedDest = realpathSync(dest); } catch { resolvedDest = null; }
-          if (rawTarget === relativeTarget && resolvedDest === skill.full && existsSync(path.join(dest, 'SKILL.md'))) {
+          const targetMatches = platform === 'win32' ? true : rawTarget === relativeTarget;
+          if (targetMatches && resolvedDest === skill.full && existsSync(path.join(dest, 'SKILL.md'))) {
             unchanged++;
           } else {
             preserved++;
@@ -662,7 +663,8 @@ export function registerWorkspaceSkills(workspaceDir, { checkOnly = false } = {}
       }
 
       if (!checkOnly) {
-        symlinkSync(relativeTarget, dest, process.platform === 'win32' ? 'junction' : 'dir');
+        const linkTarget = platform === 'win32' ? skill.full : relativeTarget;
+        symlinkSync(linkTarget, dest, platform === 'win32' ? 'junction' : 'dir');
       }
       created++;
       registeredLinks.push(`${adapter}/skills/${skill.name} -> ${relativeTarget}`);
