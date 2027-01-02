@@ -49,7 +49,9 @@ export const stageForStatus = (value, statusStages = {}) => {
   const status = normalizeStatus(value);
   return (Object.hasOwn(statusStages, status) ? statusStages[status] : stageByStatus.get(status)) ?? 'unclassified';
 };
-const diagnostic = (code, source, message, level = 'warning') => ({ code, source, level, message });
+const diagnostic = (code, source, message, level = 'warning', technicalDetail = undefined) => (
+  technicalDetail ? { code, source, level, message, technicalDetail } : { code, source, level, message }
+);
 
 export function parseCSV(text) {
   if (typeof text !== 'string') throw new Error('CSV 内容必须是文本');
@@ -697,14 +699,23 @@ export function buildSnapshot(input, previous = null) {
       contextRevision = input.context.revision ?? null;
       const annotatedCount = roles.filter(role => role.rawStatus).length;
       if (annotatedCount > 0) {
-        diagnostics.push(diagnostic('ROLE_STATUS_ANNOTATED', 'context', `${annotatedCount} 个岗位状态含括号附注，已按主状态解析；建议运行 workspace.mjs migrate 规范化`, 'info'));
+        diagnostics.push(diagnostic(
+          'ROLE_STATUS_ANNOTATED',
+          'context',
+          `${annotatedCount} 个岗位状态带有补充说明，已按主状态归类；如需整理表格格式，可让助手协助规范化`,
+          'info',
+          '建议运行 workspace.mjs migrate 规范化'
+        ));
       }
       if (roleTable.fragmentation.truncated) {
         const { blankSplitLines, nonBlankBreakLines, trailingRows } = roleTable.fragmentation;
-        const detail = nonBlankBreakLines.length > 0
+        const message = nonBlankBreakLines.length > 0
+          ? `岗位表中间夹杂了非表格内容（第 ${nonBlankBreakLines.join('、')} 行，后续 ${trailingRows} 行已自动续读），请检查并整理岗位表`
+          : `岗位表中间存在空行（第 ${blankSplitLines.join('、')} 行，后续 ${trailingRows} 行已自动续读），可让助手协助合并表格`;
+        const technicalDetail = nonBlankBreakLines.length > 0
           ? `第 ${nonBlankBreakLines.join('、')} 行非表格内容打断岗位表（后续 ${trailingRows} 行）`
           : `第 ${blankSplitLines.join('、')} 行空行打断岗位表（后续 ${trailingRows} 行），建议运行 workspace.mjs migrate 合并`;
-        diagnostics.push(diagnostic('ROLES_TABLE_TRUNCATED', 'context', `岗位配置表存在断行：${detail}`, 'warning'));
+        diagnostics.push(diagnostic('ROLES_TABLE_TRUNCATED', 'context', message, 'warning', technicalDetail));
       }
     }
     catch (error) {
@@ -721,9 +732,9 @@ export function buildSnapshot(input, previous = null) {
       sources.config.status = 'error';
       diagnostics.push(diagnostic(error.code ?? 'CONFIG_INVALID', 'config', error.message, 'error'));
     }
-  } else if (configSource.status === 'error') diagnostics.push(diagnostic('CONFIG_UNREADABLE', 'config', '无法读取本地兼容配置，标准映射仍可使用', 'error'));
+  } else if (configSource.status === 'error') diagnostics.push(diagnostic('CONFIG_UNREADABLE', 'config', '无法读取本地自定义映射设置，当前按默认规则显示', 'error'));
   const hadConfig = previous?.candidates != null && previous.sources.config && ['ok', 'stale'].includes(previous.sources.config.status);
-  if (configSource.status === 'missing' && hadConfig) diagnostics.push(diagnostic('CONFIG_MISSING', 'config', '兼容配置已缺失，保留上次映射记录（陈旧）', 'error'));
+  if (configSource.status === 'missing' && hadConfig) diagnostics.push(diagnostic('CONFIG_MISSING', 'config', '自定义映射设置已缺失，暂保留上次读取的名单记录', 'error'));
   const preserveCandidates = () => {
     candidates = previous.candidates;
     unknownStatuses = previous.unknownStatuses ?? [];
@@ -751,7 +762,7 @@ export function buildSnapshot(input, previous = null) {
     if (candidates === null && previous?.candidates !== null && previous?.candidates !== undefined) {
       if (config || hadConfig) {
         preserveCandidates();
-        diagnostics.push(diagnostic('CONFIG_SNAPSHOT_STALE', 'config', '台账读取失败，兼容配置与岗位沿用上次候选快照（陈旧）', 'error'));
+        diagnostics.push(diagnostic('CONFIG_SNAPSHOT_STALE', 'config', '台账读取失败，映射设置与岗位沿用上次读取的候选名单', 'error'));
       } else {
         candidates = previous.candidates; unknownStatuses = previous.unknownStatuses ?? []; ledgerUpdatedAt = previous.ledgerUpdatedAt;
         sources.ledger = { status: 'stale', updatedAt: ledgerUpdatedAt };

@@ -12,7 +12,7 @@
     },
     {
       "path": "skills/recruit-board/model.mjs",
-      "sha256": "f75034930a7fd6154d16f0848f6d30ebd39b7ae69f67a27486db3e26ffb858d0"
+      "sha256": "e43235d6e12191eccf45c59fee7c349ecf0c77450e3339ef5510fe79ff2cb776"
     },
     {
       "path": "skills/recruit-board/scripts/records.mjs",

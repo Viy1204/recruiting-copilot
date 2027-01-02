@@ -1,4 +1,4 @@
-export type Diagnostic = { code: string; source: string; level: 'info' | 'warning' | 'error'; message: string; runId?: string; candidateId?: string };
+export type Diagnostic = { code: string; source: string; level: 'info' | 'warning' | 'error'; message: string; technicalDetail?: string; runId?: string; candidateId?: string };
 export type RecordContext = { scope: 'candidate'; candidateId: string; role?: string } | { scope: 'role'; role: string; candidateId?: never } | { scope: 'workspace'; candidateId?: never; role?: never };
 export type RecordSubject = { candidateId: string | null; name: string | null; rawRole: string | null; role: string | null };
 export type RecordAssociation = { subjects: RecordSubject[]; associationStatus: 'resolved' | 'partial' | 'unknown' | 'workspace'; associationMessages: string[] };

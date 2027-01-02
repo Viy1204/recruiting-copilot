@@ -18,9 +18,8 @@ window.__ModuleLoader__.load({
 		const DEFAULT_VIEWPORT = FIXED_VIEWPORT.boss;
 
 		const EMPTY_HINT = {
-			boss: "用 boss-cli 同一用户数据目录和调试端口，登录态通用",
-			liepin: "需要 liepin-cli 支持固定调试端口 53471（旧版本用随机端口，面板接管不了，" +
-				"先跑 npm update -g @viyzhu/liepin-cli）；版本已够就点上面的按钮启动"
+			boss: "与本地 BOSS 助手共享登录状态，点击上方按钮即可启动并查看页面",
+			liepin: "请先确认已安装最新版猎聘助手，然后点击上方按钮启动并查看页面"
 		};
 
 		const css = [
