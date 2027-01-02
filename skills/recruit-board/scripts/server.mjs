@@ -12,6 +12,7 @@ import { readRunActivity, readRunHighlights, readRunResults } from './results.mj
 import { readWorkspaceOverview } from './overview.mjs';
 import { actionError } from './actions.mjs';
 import { applyDecisionCommand } from './decisions.mjs';
+import { getWorkspaceHealth, repairWorkspace } from './workspace.mjs';
 
 const WEB_DECISION_OPS = new Set(['decide', 'snooze', 'revise', 'reopen', 'cancel', 'resolve-history']);
 const DECISION_MESSAGES = {
@@ -122,12 +123,21 @@ export async function createBoardServer({ workspace, now, read = readSnapshot })
     const params = new URLSearchParams(url.searchParams);
     params.delete('workspace');
     const resource = `${url.pathname}${params.size ? `?${params}` : ''}`;
-    if (request.method === 'POST' && ['/api/roles/status', '/api/roles/alias', '/api/candidates/materials', '/api/decisions'].includes(resource)) {
+    if (request.method === 'POST' && ['/api/roles/status', '/api/roles/alias', '/api/candidates/materials', '/api/decisions', '/api/workspace/repair'].includes(resource)) {
       const token = request.headers['x-csrf-token'];
       if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token) || !timingSafeEqual(Buffer.from(token), Buffer.from(csrfToken)) || (!sameOrigin && request.headers['sec-fetch-site'] !== 'same-origin')) {
         send(403, 'application/json; charset=utf-8', JSON.stringify({ error: { code: 'CSRF_REJECTED', message: '请从本机看板重新打开页面后再保存' } })); return;
       }
       try {
+        if (resource === '/api/workspace/repair') {
+          const payload = await readJsonRequest(request, ['migrate', 'statusMappings', 'syncAgentsMd', 'confirmAgentsMd'], 'REPAIR_INPUT_INVALID');
+          const result = await repairWorkspace(root, { ...payload, now });
+          previous = null;
+          readQueue = readQueue.then(() => { previous = null; });
+          const message = result.changed ? '工作区已完成修复并重新校验，原文件已备份' : '工作区无需变更，校验结果已更新';
+          send(200, 'application/json; charset=utf-8', JSON.stringify({ ...result, message }));
+          return;
+        }
         if (resource === '/api/decisions') {
           const payload = await readJsonRequest(request, ['operation', 'input'], 'DECISION_INPUT_INVALID');
           if (typeof payload.operation !== 'string' || !WEB_DECISION_OPS.has(payload.operation)) {
@@ -154,6 +164,12 @@ export async function createBoardServer({ workspace, now, read = readSnapshot })
     if (url.pathname === '/api/health') {
       if (params.size) { send(400, 'application/json; charset=utf-8', JSON.stringify({ error: { code: 'HEALTH_INPUT_INVALID', message: '健康检查不接受其他参数' } })); return; }
       send(200, 'application/json; charset=utf-8', JSON.stringify({ service: 'recruiting-board', schemaVersion: 1, capabilities: ['snapshot', 'run-results', 'run-activity', 'workspace-overview', 'run-highlights', 'web-decisions'], workspaceKey })); return;
+    }
+    if (url.pathname === '/api/workspace/health') {
+      if (params.size) { send(400, 'application/json; charset=utf-8', JSON.stringify({ error: { code: 'HEALTH_INPUT_INVALID', message: '工作区健康检查不接受其他参数' } })); return; }
+      try { send(200, 'application/json; charset=utf-8', JSON.stringify(await getWorkspaceHealth(root))); }
+      catch (error) { send(error.status ?? 500, 'application/json; charset=utf-8', JSON.stringify(actionError(error))); }
+      return;
     }
     if (resource === '/api/session') {
       send(200, 'application/json; charset=utf-8', JSON.stringify({ csrfToken })); return;

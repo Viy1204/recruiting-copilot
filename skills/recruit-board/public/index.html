@@ -72,6 +72,13 @@
             </div>
           </div>
           <div id="alerts" class="system-alert" role="status" aria-live="polite" hidden></div>
+          <div id="workspace-repair-banner" class="workspace-repair-banner" role="region" aria-label="工作区引导修复" hidden>
+            <div class="workspace-repair-banner-copy">
+              <strong id="workspace-repair-banner-title">发现可引导修复的工作区告警</strong>
+              <p id="workspace-repair-banner-summary" class="muted"></p>
+            </div>
+            <button id="open-workspace-repair" class="primary-button" type="button" aria-haspopup="dialog" aria-controls="workspace-drawer">打开修复向导</button>
+          </div>
           <div id="layout-toolbar" class="layout-toolbar">
             <div id="layout-editor" class="layout-editor" hidden>
               <p id="layout-help" class="layout-help">同级内拖动，或点上移／下移。把手可用 ↑↓ 调整，Enter／空格确认，Esc 取消。</p>
@@ -116,6 +123,20 @@
             <p id="workspace-decision-caption" class="workspace-overview-caption" hidden></p>
             <p id="workspace-decision-empty" class="workspace-overview-note" hidden></p>
             <p id="triage-status" class="triage-status" role="status" aria-live="polite" hidden></p>
+            <section id="handoff-bar" class="handoff-bar" aria-label="待交接外部动作" hidden>
+              <div class="handoff-bar-head">
+                <div class="handoff-bar-copy">
+                  <strong id="handoff-bar-title" class="handoff-bar-title"></strong>
+                  <p id="handoff-bar-meta" class="handoff-bar-meta"></p>
+                </div>
+                <div class="handoff-bar-actions">
+                  <button id="copy-handoff-prompt" class="primary-button" type="button">复制交接提示词给 AI</button>
+                  <button id="toggle-handoff-preview" class="text-button" type="button" aria-expanded="false" aria-controls="handoff-prompt-preview">查看提示词</button>
+                </div>
+              </div>
+              <p id="handoff-copy-status" class="handoff-copy-status" role="status" aria-live="polite" hidden></p>
+              <pre id="handoff-prompt-preview" class="handoff-prompt-preview" hidden></pre>
+            </section>
             <div id="triage-workbench" class="triage-workbench">
               <div class="triage-queue-pane">
                 <div id="triage-queue-head" class="triage-queue-head" hidden><span id="triage-queue-title" class="triage-queue-title"></span><span class="triage-queue-hint">↑↓ 切人 · Shift+↓ 多选</span></div>
@@ -376,6 +397,7 @@
         <ul id="following-list" class="following-list"></ul>
         <button id="finish-following" class="primary-button" type="button">完成</button>
       </section>
+      <section id="workspace-repair-panel" class="workspace-repair-panel" aria-label="工作区引导修复" hidden></section>
     </div>
     <footer id="workspace-drawer-footer" class="workspace-drawer-footer">资料与关注来自当前工作区。</footer>
   </dialog>

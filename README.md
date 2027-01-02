@@ -73,117 +73,55 @@ boss favorite --remove --index 1
 
 ## 开始使用
 
-准备 Node.js ≥ 22、本机 Chrome 或 Edge，以及可正常登录的 BOSS 直聘或猎聘招聘者账号。涉及哪个平台，就完成对应平台的登录。Windows 下的 `sh` 命令在 Git Bash 中运行。
+准备 Node.js ≥ 22、本机 Chrome 或 Edge，以及可正常登录的 BOSS 直聘或猎聘招聘者账号。推荐直接用统一安装脚本一步完成环境检查、CLI 安装/升级、登录引导、工作区建立与各工具 Skill 注册。
 
-### 通用方式：所有能读取项目文件的 AI 工具
+### 推荐方式：统一安装与初始化（所有 AI 工具通用）
 
-#### 1. 下载固定版本并安装依赖
+#### 1. 下载固定版本并运行统一 setup 命令
 
 ```bash
 git clone --branch v0.9.1 --depth 1 https://github.com/Viy1204/recruiting-copilot.git
-```
-
-进入源码目录。
-
-```bash
 cd recruiting-copilot
+npm run setup -- --workspace ~/recruiting
 ```
 
-安装两个平台的 CLI。
+一条命令完成以下动作（幂等且不覆盖已有 `CONTEXT.md`、台账和自定义链接）：
 
-```bash
-sh skills/recruit-init/scripts/install-dependencies.sh
-```
+1. 检查 Node.js ≥ 22 与本机 Chrome / Edge，按需修复 npm 全局命令 `PATH`。
+2. 统一安装或升级固定版本 BOSS CLI（`@viyzhu/boss-cli-fork@0.8.16`，来源仓库 [Viy1204/boss-cli](https://github.com/Viy1204/boss-cli)）和猎聘 CLI（`@viyzhu/liepin-cli`）；自定义来源可用 `BOSS_CLI_SOURCE` 或 `LIEPIN_CLI_SOURCE`。
+3. 检查本地平台登录态并引导执行 `boss login` 与 `liepin login`（扫码后登录态持久化，有效时复用现有会话，不为检查状态反复重登）。
+4. 在 `~/recruiting`（或你指定的目录）建立独立招聘工作区并自动注册 `.agents/skills/`、`.claude/skills/`、`.qoder/skills/`。**本仓库是工具源码，岗位数据和候选资料放在新建的独立工作区。**
 
-安装器默认使用 BOSS 维护包 `@viyzhu/boss-cli-fork@0.8.16` 和猎聘包 `@viyzhu/liepin-cli` 的 npm 默认版本。BOSS 的源码仓库是 [Viy1204/boss-cli](https://github.com/Viy1204/boss-cli)，安装后的命令仍叫 `boss`。需要自定来源时使用 `BOSS_CLI_SOURCE` 或 `LIEPIN_CLI_SOURCE`。
+常用参数：
 
-收藏功能需要 BOSS CLI **0.8.8 或更高版本**。已有安装按[升级 BOSS CLI](#升级-boss-cli-以使用收藏)单独升级。
+- 仅诊断环境、不写入也不安装包：`npm run setup -- --check-only`
+- 一键同步升级两个平台 CLI：`npm run setup -- --upgrade`
 
-若只想诊断环境，给脚本加 `--check-only`，它不会安装包或修改 shell 配置。正常安装时，macOS 若缺少 npm 全局命令路径，脚本会更新当前 shell 的配置文件。
+默认依赖安装器已安装 BOSS CLI 0.8.16。也可执行 `boss version` 确认输出包含 `@viyzhu/boss-cli-fork`，版本为 `0.8.16`。
 
-#### 2. 建立你自己的招聘工作区
+#### 2. 打开工作区开始使用
 
-用 AI 工具打开下载的 `recruiting-copilot` 目录，说：
+用任意 AI 工具（Codex、Claude Code、Qoder、ZCode、DeepSeek Harness 等）打开新建的工作区目录，先说“帮我梳理 XX 岗位”，之后每天说“处理今天的招聘”。
 
-> 帮我初始化招聘工作区。
-
-AI 会询问工作区位置，建立模板和各工具的 Skill 入口，再逐个岗位梳理真实要求。**本仓库是工具源码，岗位数据和候选资料放在新建的独立工作区。**
-
-已有工作区先按[升级说明](docs/releases/v0.9.1.md#升级已有工作区)同步工具文件，保留原有标准、台账和档案。
-
-#### 3. 核对 BOSS CLI 版本并完成人工登录
-
-默认依赖安装器已安装 BOSS CLI 0.8.16。可执行 `boss version` 确认版本，再继续下方登录。
-
-BOSS 使用：
-
-```bash
-boss login
-```
-
-猎聘使用：
-
-```bash
-liepin login
-```
-
-在打开的浏览器中完成扫码或平台验证。登录态有效时复用现有会话；出现登录过期后再处理，不为检查状态反复重登。
-
-#### 4. 从工作区开始日常任务
-
-以后用 AI 工具打开你自己的招聘工作区，说“处理今天的招聘”。AI 按已经确认的标准执行，并交付台账、日报及待确认事项。
-
-采用 Agent Skills 约定的工具，也可通过 `npx skills add Viy1204/recruiting-copilot` 安装全局技能。工作区本身已携带流程，这一步不是必需项。
+- 在招聘工作台拍板后，可直接点击待交接栏一键复制交接提示词，粘贴回任意 AI 对话继续执行外部动作。
+- 已有老工作区升级或出现配置告警时，打开招聘工作台的引导修复抽屉即可预览迁移、映射历史台账状态并校验，也可查阅[升级说明](docs/releases/v0.9.1.md#升级已有工作区)。
 
 ### 升级 BOSS CLI 以使用收藏
 
-BOSS CLI 与 recruiting-copilot 独立发版。收藏功能从 BOSS CLI 0.8.8 起提供。已有工作区可按下方命令单独升级 BOSS CLI。
-
-安装或升级 BOSS CLI。
+收藏功能从 BOSS CLI **0.8.8** 起提供，推荐直接使用 `npm run setup -- --upgrade` 统一升级。如需单独安装或升级 BOSS CLI：
 
 ```bash
 npm install -g @viyzhu/boss-cli-fork@0.8.16 --registry=https://registry.npmjs.org/
-```
-
-核对输出中的包名和版本。
-
-```bash
 boss version
 ```
 
-应看到 `@viyzhu/boss-cli-fork`，版本为 `0.8.16`。该版修复部分浏览器导航干扰和简历截图诊断问题，并包含 0.8.15 的搜索池开聊模式校验。详见 [BOSS CLI 0.8.16](https://github.com/Viy1204/boss-cli/releases/tag/v0.8.16) 和 [BOSS CLI 0.8.15](https://github.com/Viy1204/boss-cli/releases/tag/v0.8.15)。
+核对输出为 `@viyzhu/boss-cli-fork`，版本为 `0.8.16`（详见 [BOSS CLI 0.8.16](https://github.com/Viy1204/boss-cli/releases/tag/v0.8.16)、[0.8.15](https://github.com/Viy1204/boss-cli/releases/tag/v0.8.15)、[0.8.14](https://github.com/Viy1204/boss-cli/releases/tag/v0.8.14)）。
 
-0.8.14 已加入搜索快照行引用（`--snapshot-ref`）、`--exclude-viewed`（「过滤近14天查看」）和 `--exclude-colleague-exchange`（「近30天未和同事交换简历」），也修复了活跃文案变动、下拉追加、已沟通删卡引发的误拦截，以及后台窗口和默认开聊职位记忆引发的卡死。在线简历的权限与额度仍以账号权益和平台实际提示为准。详见 [BOSS CLI 0.8.14](https://github.com/Viy1204/boss-cli/releases/tag/v0.8.14)。
+### 宿主机插件补充（可选）
 
-工作区与 Skill 文件的升级按[已有工作区升级说明](docs/releases/v0.9.1.md#升级已有工作区)执行。
-
-### Claude Code 插件入口
-
-需要插件命令时，在 Claude Code 终端中添加按上方步骤克隆的固定版本目录。
-
-```bash
-claude plugin marketplace add "/绝对路径/recruiting-copilot"
-```
-
-安装主插件。
-
-```bash
-claude plugin install recruiting-copilot@recruiting-copilot
-```
-
-如果已配置同名 marketplace，先核对来源再按原来源更新，见[正式版安装说明](docs/releases/v0.9.1.md#固定版本安装)。重新打开会话后，先用 `/recruiting-copilot:recruit-init` 建立招聘工作区。后续在自己的工作区使用下表的插件命令，也可以继续用自然语言。
-
-### DeepSeek Harness 入口
-
-[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 用户在使用 Web profile 的环境中安装：
-
-```bash
-dsh plugin --profile web add git+https://github.com/Viy1204/recruiting-copilot.git#v0.9.1
-```
-
-重新打开 DSH 会话后，8 个招聘 Skill 在任意工作区可用。首次仍从“帮我初始化招聘工作区”开始，之后打开新建的招聘工作区处理日常任务。
-
-DSH 另有独立的 **招聘浏览器**，用于观察两个 CLI 的平台页面，默认折叠、只读。它显示平台页面，招聘进展看板则显示本地任务和人选记录。日常平台动作走 CLI。安装、更新和该面板的说明见 [DSH 文档](dsh/README.md)。
+- **Claude Code 插件**：需要 `/recruiting-copilot:*` 斜杠命令时，在克隆目录后运行 `claude plugin marketplace add "/绝对路径/recruiting-copilot"` 和 `claude plugin install recruiting-copilot@recruiting-copilot`（详见[正式版安装说明](docs/releases/v0.9.1.md#固定版本安装)）。
+- **DeepSeek Harness 插件**：Web profile 环境可运行 `dsh plugin --profile web add git+https://github.com/Viy1204/recruiting-copilot.git#v0.9.1`，另附默认折叠只读的**招聘浏览器**观察面板（详见 [DSH 文档](dsh/README.md)）。
+- **全局 Agent Skills**：支持 Agent Skills 的工具也可按需执行 `npx skills add Viy1204/recruiting-copilot`（工作区已自带技能，非必需）。
 
 ### 飞书能力按需配置
 

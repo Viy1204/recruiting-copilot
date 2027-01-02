@@ -24,6 +24,8 @@ const paletteState = { open: false, query: '', activeIndex: 0, results: [], comp
 let paletteIndexCache = { snapshot: null, overview: null, items: [] };
 const candidateRoving = { search: { inst: null, cleanups: [] }, stage: { inst: null, cleanups: [] } };
 const drawerState = { page: null, group: 'all', listKind: 'decisions', itemId: null, returnFocus: null, listFocus: null, listScroll: 0, pageScroll: 0, expanded: new Set(), stack: [] };
+const handoffState = { previewOpen: false, status: '', statusError: false, prompt: '' };
+const repairState = { data: null, loading: false, submitting: false, status: '', statusError: false, migrate: true, statusMappings: {}, syncAgentsMd: false, confirmAgentsMd: false, backups: [] };
 let roleRangeMessage = '';
 let runHighlightsRequest = 0, runHighlightsAbort = null;
 const scopeSummary = scope => ({ active: '在招岗位汇总', following: '我的关注汇总', all: '全部岗位汇总' }[scope]);
@@ -633,6 +635,92 @@ function buildDecisionCommand(item, mode, payload = {}) {
 
 function renderTriageStatus() { const el = byId('triage-status'); text(el, triageState.status); el.hidden = !triageState.status; el.dataset.state = triageState.statusError ? 'error' : 'ok'; }
 
+function pendingHandoffDecisions(data) {
+  return (data?.decisions ?? []).filter(item => {
+    if (item.state !== 'decided') return false;
+    const pendingActions = (item.actions ?? []).filter(action => action.status === 'pending');
+    return pendingActions.length > 0 || item.followUp?.status === 'pending';
+  });
+}
+
+function buildHandoffResumePrompt(items) {
+  const workspaceName = snapshot?.workspace || '当前招聘工作区';
+  const sorted = [...items].sort((a, b) => String(a.id).localeCompare(String(b.id)));
+  const lines = [
+    `请按 skills/recruit-daily/SKILL.md 继续执行招聘工作台已确认的待执行外部动作。`,
+    `工作区：${workspaceName}`,
+    `待执行事项（${sorted.length} 项）：`
+  ];
+  for (const item of sorted) {
+    const subjects = itemSubjects(item);
+    const who = subjects[0]?.name || subjects[0]?.role || '工作区事项';
+    const role = [...new Set(subjects.map(s => s.role).filter(Boolean))].join(' / ') || '工作区';
+    const decisionText = item.decision?.text || item.title;
+    const pendingLabels = (item.actions ?? []).filter(a => a.status === 'pending').map(a => a.label).filter(Boolean);
+    const actionPart = pendingLabels.length ? pendingLabels.join('；') : '按已确认方案继续跟进';
+    lines.push(`- decisionId: ${item.id} | 对象: ${who} | 岗位: ${role} | 决定: ${decisionText} | 待执行动作: ${actionPart}`);
+  }
+  lines.push('请先读取对应 decisionId 的最新状态、核对当前授权与台账去重记录，再逐项执行并回写结果。');
+  return lines.join('\n');
+}
+
+function renderHandoffBar(data) {
+  const bar = byId('handoff-bar');
+  if (!bar) return;
+  const items = pendingHandoffDecisions(data);
+  bar.hidden = items.length === 0;
+  if (!items.length) {
+    handoffState.prompt = '';
+    handoffState.previewOpen = false;
+    byId('handoff-prompt-preview').hidden = true;
+    byId('toggle-handoff-preview').setAttribute('aria-expanded', 'false');
+    return;
+  }
+  const actionCount = items.reduce((sum, item) => {
+    const pending = (item.actions ?? []).filter(a => a.status === 'pending').length;
+    return sum + (pending || 1);
+  }, 0);
+  handoffState.prompt = buildHandoffResumePrompt(items);
+  text('handoff-bar-title', `已有 ${items.length} 项已拍板决定待交接给 AI 执行（共 ${actionCount} 个待执行动作）`);
+  text('handoff-bar-meta', '看板仅记录本地决定，不直接向招聘平台外发消息；复制提示词粘贴到任意 AI 对话即可续办。');
+  const preview = byId('handoff-prompt-preview');
+  text(preview, handoffState.prompt);
+  preview.hidden = !handoffState.previewOpen;
+  const toggleBtn = byId('toggle-handoff-preview');
+  toggleBtn.setAttribute('aria-expanded', String(handoffState.previewOpen));
+  text(toggleBtn, handoffState.previewOpen ? '收起提示词' : '查看提示词');
+  const statusEl = byId('handoff-copy-status');
+  text(statusEl, handoffState.status);
+  statusEl.hidden = !handoffState.status;
+  statusEl.dataset.state = handoffState.statusError ? 'error' : 'ok';
+}
+
+async function copyHandoffPrompt() {
+  if (!handoffState.prompt) return;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(handoffState.prompt);
+      handoffState.status = '已复制交接提示词，请直接粘贴到 AI 对话继续执行。';
+      handoffState.statusError = false;
+    } else {
+      handoffState.previewOpen = true;
+      handoffState.status = '当前环境未开放剪贴板，已展开下方提示词供手动复制。';
+      handoffState.statusError = false;
+    }
+  } catch {
+    handoffState.previewOpen = true;
+    handoffState.status = '复制未完成，已展开下方提示词供手动复制。';
+    handoffState.statusError = true;
+  }
+  renderHandoffBar(overviewState.data);
+}
+
+byId('copy-handoff-prompt')?.addEventListener('click', () => { void copyHandoffPrompt(); });
+byId('toggle-handoff-preview')?.addEventListener('click', () => {
+  handoffState.previewOpen = !handoffState.previewOpen;
+  renderHandoffBar(overviewState.data);
+});
+
 async function submitDecision(item, mode, payload = {}, { autoAdvance = true, refresh = true } = {}) {
   if (triageState.submittingId || workspaceBlocked) return false;
   triageState.submittingId = item.id;
@@ -917,6 +1005,7 @@ function renderWorkspaceOverview() {
   text(empty, items === null || items.length ? '' : { open: '当前没有待回答事项。', followUp: '当前没有待执行的后续动作。', history_review: '当前没有历史待核对事项。', snoozed: '当前没有已暂缓事项。', all: '当前没有待处理事项。' }[group]);
   empty.hidden = items === null || Boolean(items.length);
   renderTriageWorkbench(items, group);
+  renderHandoffBar(state.data);
   text('workspace-decision-summary', items === null ? '事项数量未知' : `${items.length} 项${{ open: '等待确认', followUp: '后续动作未完成', history_review: '历史记录待核对', snoozed: '已暂缓提醒', all: '工作区事项' }[group]}`);
   const allDecisions = byId('workspace-all-decisions');
   allDecisions.setAttribute('aria-expanded', String(state.filter === 'all'));
@@ -1127,16 +1216,279 @@ function renderDecisionRoleGroups(list, items, makeRow = decisionRow) {
   list.replaceChildren(...entries);
 }
 
+function renderWorkspaceRepairBanner() {
+  const banner = byId('workspace-repair-banner');
+  if (!banner) return;
+  const data = repairState.data;
+  const warnings = data?.warnings ?? [];
+  const repairable = Boolean(data?.repairable);
+  banner.hidden = workspaceBlocked || !repairable;
+  if (!repairable) return;
+  const codes = warnings.map(w => w.code);
+  const parts = [];
+  if (codes.includes('LEGACY_ROLE_TABLE') || codes.includes('ROLE_STATUS_ANNOTATED') || data?.migrationPreview?.changed) parts.push('岗位表结构迁移');
+  if ((data?.unmappedStatuses ?? []).length > 0) parts.push(`${data.unmappedStatuses.length} 种未映射台账状态`);
+  if (data?.hasLegacyAgentsMd) parts.push('旧版 AGENTS.md 同步');
+  text('workspace-repair-banner-title', `工作区有 ${warnings.length} 项结构或配置告警，可在看板内引导修复`);
+  text('workspace-repair-banner-summary', parts.length ? `包含：${parts.join('、')}。所有写入前自动备份。` : '点击打开修复向导预览变更并重新校验。');
+}
+
+function renderWorkspaceRepairPanel() {
+  const panel = byId('workspace-repair-panel');
+  if (!panel) return;
+  const data = repairState.data;
+  if (!data) {
+    panel.replaceChildren(node('p', 'workspace-overview-note', repairState.loading ? '正在检查工作区健康状态…' : '暂未获取到工作区健康信息。'));
+    return;
+  }
+
+  const fragment = document.createDocumentFragment();
+  const statusSummary = node('div', 'repair-summary-card');
+  const warningCount = data.warnings?.length ?? 0;
+  const errorCount = data.errors?.length ?? 0;
+  statusSummary.dataset.state = errorCount > 0 ? 'error' : warningCount > 0 ? 'warning' : 'ok';
+  statusSummary.append(
+    node('strong', '', errorCount > 0 ? `存在 ${errorCount} 项错误与 ${warningCount} 项告警` : warningCount > 0 ? `存在 ${warningCount} 项告警待修复` : '工作区校验通过，当前无告警'),
+    node('p', 'muted', `岗位 ${data.stats?.totalRoles ?? 0} 个（在招 ${data.stats?.activeRoles ?? 0}） · 候选 ${data.stats?.activeCandidates ?? 0} 条`)
+  );
+  fragment.append(statusSummary);
+
+  if (repairState.status) {
+    const notice = node('p', 'repair-status-message', repairState.status);
+    notice.dataset.state = repairState.statusError ? 'error' : 'ok';
+    fragment.append(notice);
+  }
+
+  if (repairState.backups.length > 0) {
+    const backupNote = node('p', 'muted repair-backup-note', `已备份原文件：${repairState.backups.join('、')}`);
+    fragment.append(backupNote);
+  }
+
+  const form = node('form', 'repair-form');
+
+  const preview = data.migrationPreview;
+  if (preview && (preview.changed || data.hasLegacyRoleTable || preview.error)) {
+    const section = node('section', 'repair-section');
+    section.append(node('h3', '', '1. 幂等结构迁移预览（dry-run）'));
+    if (preview.error) {
+      section.append(node('p', 'repair-error-text', preview.error.message));
+    } else {
+      const list = node('ul', 'repair-preview-list');
+      if (preview.contextChanged) list.append(node('li', '', '升级 CONTEXT.md 岗位表为七列表（补齐 role_id 与标准列）'));
+      for (const added of preview.addedRoleIds ?? []) {
+        list.append(node('li', '', `为岗位「${added.role}」分配 role_id：${added.roleId}`));
+      }
+      for (const norm of preview.normalizedStatuses ?? []) {
+        list.append(node('li', '', `规范化岗位「${norm.role}」状态：${norm.from} → ${norm.to}`));
+      }
+      if (preview.createChangelog) list.append(node('li', '', '初始化 docs/CHANGELOG.md'));
+      if (preview.createLogsDir) list.append(node('li', '', '创建 01-jd/_internal/logs/ 寻源冷日志目录'));
+      section.append(list);
+      const label = node('label', 'repair-checkbox');
+      const checkbox = node('input');
+      checkbox.type = 'checkbox';
+      checkbox.id = 'repair-migrate-check';
+      checkbox.checked = Boolean(repairState.migrate);
+      checkbox.addEventListener('change', () => { repairState.migrate = checkbox.checked; });
+      label.append(checkbox, node('span', '', '执行以上幂等迁移（写入前自动备份 CONTEXT.md）'));
+      section.append(label);
+    }
+    form.append(section);
+  }
+
+  const unmapped = data.unmappedStatuses ?? [];
+  if (unmapped.length > 0) {
+    const section = node('section', 'repair-section');
+    section.append(
+      node('h3', '', '2. 映射未归类台账状态（UNMAPPED_LEDGER_STATUS）'),
+      node('p', 'muted', '写入 _shared/recruit-board.config.json 的 statusStages，不改动原台账 CSV 记录。')
+    );
+    const list = node('ul', 'repair-status-mapping-list');
+    for (const item of unmapped) {
+      const row = node('li', 'repair-mapping-row');
+      const keyLabel = item.status || '空状态';
+      row.append(node('span', 'repair-mapping-label', `${keyLabel}（${item.count} 条）`));
+      const select = node('select', 'repair-mapping-select');
+      select.dataset.unmappedStatus = item.status;
+      select.setAttribute('aria-label', `为台账状态 ${keyLabel} 选择看板阶段`);
+      const emptyOpt = node('option', '', '暂不映射');
+      emptyOpt.value = '';
+      select.append(emptyOpt);
+      for (const stage of data.stageOptions ?? []) {
+        const opt = node('option', '', stage.label);
+        opt.value = stage.id;
+        select.append(opt);
+      }
+      select.value = repairState.statusMappings[item.status] ?? '';
+      select.addEventListener('change', () => {
+        if (select.value) repairState.statusMappings[item.status] = select.value;
+        else delete repairState.statusMappings[item.status];
+      });
+      row.append(select);
+      list.append(row);
+    }
+    section.append(list);
+    form.append(section);
+  }
+
+  if (data.hasLegacyAgentsMd) {
+    const section = node('section', 'repair-section');
+    section.append(
+      node('h3', '', '3. 同步新版 AGENTS.md（LEGACY_AGENTS_MD）'),
+      node('p', 'muted', '当前 AGENTS.md 仍指向旧脚本或未接入确定性 CLI。勾选并显式确认后将先备份旧文件，再同步为新版协作约定模板。')
+    );
+    const syncLabel = node('label', 'repair-checkbox');
+    const syncCheck = node('input');
+    syncCheck.type = 'checkbox';
+    syncCheck.id = 'repair-agents-sync';
+    syncCheck.checked = Boolean(repairState.syncAgentsMd);
+    syncLabel.append(syncCheck, node('span', '', '同步最新版 AGENTS.md'));
+
+    const confirmLabel = node('label', 'repair-checkbox');
+    const confirmCheck = node('input');
+    confirmCheck.type = 'checkbox';
+    confirmCheck.id = 'repair-agents-confirm';
+    confirmCheck.checked = Boolean(repairState.confirmAgentsMd);
+    confirmCheck.disabled = !repairState.syncAgentsMd;
+    confirmLabel.append(confirmCheck, node('span', '', '我确认先备份现有 AGENTS.md，再覆盖为最新版协作约定'));
+
+    syncCheck.addEventListener('change', () => {
+      repairState.syncAgentsMd = syncCheck.checked;
+      if (!syncCheck.checked) repairState.confirmAgentsMd = false;
+      confirmCheck.disabled = !syncCheck.checked;
+      confirmCheck.checked = repairState.confirmAgentsMd;
+    });
+    confirmCheck.addEventListener('change', () => {
+      repairState.confirmAgentsMd = confirmCheck.checked;
+    });
+
+    section.append(syncLabel, confirmLabel);
+    form.append(section);
+  }
+
+  const actions = node('div', 'repair-actions');
+  const submitBtn = node('button', 'primary-button', repairState.submitting ? '正在修复并校验…' : '执行修复并重新校验');
+  submitBtn.type = 'submit';
+  submitBtn.id = 'submit-workspace-repair';
+  submitBtn.disabled = repairState.submitting || (!data.repairable && Object.keys(repairState.statusMappings).length === 0);
+
+  const refreshBtn = node('button', 'secondary-button', '重新检查');
+  refreshBtn.type = 'button';
+  refreshBtn.id = 'refresh-workspace-health';
+  refreshBtn.disabled = repairState.loading || repairState.submitting;
+  refreshBtn.addEventListener('click', () => { void loadWorkspaceHealth(); });
+
+  actions.append(submitBtn, refreshBtn);
+  form.append(actions);
+
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    void submitWorkspaceRepair();
+  });
+
+  fragment.append(form);
+  panel.replaceChildren(fragment);
+}
+
+async function loadWorkspaceHealth() {
+  if (workspaceBlocked || repairState.loading) return;
+  repairState.loading = true;
+  try {
+    const data = await jsonRequest('/api/workspace/health');
+    repairState.data = data;
+    repairState.migrate = Boolean(data.migrationPreview?.changed);
+    const activeUnmapped = new Set((data.unmappedStatuses ?? []).map(item => item.status));
+    for (const key of Object.keys(repairState.statusMappings)) {
+      if (!activeUnmapped.has(key)) delete repairState.statusMappings[key];
+    }
+    if (!data.hasLegacyAgentsMd) {
+      repairState.syncAgentsMd = false;
+      repairState.confirmAgentsMd = false;
+    }
+    renderWorkspaceRepairBanner();
+    if (drawerState.page === 'repair') renderWorkspaceRepairPanel();
+  } catch {
+    repairState.data = null;
+    renderWorkspaceRepairBanner();
+  } finally {
+    repairState.loading = false;
+  }
+}
+
+async function submitWorkspaceRepair() {
+  if (workspaceBlocked || repairState.submitting) return;
+  if (repairState.syncAgentsMd && !repairState.confirmAgentsMd) {
+    repairState.status = '请先勾选显式确认，再同步 AGENTS.md。';
+    repairState.statusError = true;
+    renderWorkspaceRepairPanel();
+    return;
+  }
+  repairState.submitting = true;
+  repairState.status = '';
+  repairState.statusError = false;
+  renderWorkspaceRepairPanel();
+  try {
+    const token = await ensureCsrfToken();
+    const payload = {
+      migrate: Boolean(repairState.migrate && repairState.data?.migrationPreview?.changed),
+      statusMappings: { ...repairState.statusMappings },
+      syncAgentsMd: Boolean(repairState.syncAgentsMd),
+      confirmAgentsMd: Boolean(repairState.confirmAgentsMd)
+    };
+    const result = await jsonRequest('/api/workspace/repair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+      body: JSON.stringify(payload)
+    });
+    repairState.data = result.health;
+    repairState.backups = result.backups ?? [];
+    repairState.statusMappings = {};
+    repairState.migrate = Boolean(result.health?.migrationPreview?.changed);
+    if (!result.health?.hasLegacyAgentsMd) {
+      repairState.syncAgentsMd = false;
+      repairState.confirmAgentsMd = false;
+    }
+    repairState.status = result.message || '工作区修复完成。';
+    repairState.statusError = false;
+    renderWorkspaceRepairBanner();
+    renderWorkspaceRepairPanel();
+    void snapshotController.refresh({ invalidate: true });
+  } catch (error) {
+    repairState.status = error.message || '工作区修复失败';
+    repairState.statusError = true;
+    renderWorkspaceRepairPanel();
+  } finally {
+    repairState.submitting = false;
+    if (drawerState.page === 'repair') renderWorkspaceRepairPanel();
+  }
+}
+
+function openWorkspaceRepairDrawer(trigger = document.activeElement) {
+  if (drawerState.page === 'candidate') closeCandidate();
+  drawerState.stack = [];
+  drawerState.page = 'repair';
+  drawerState.itemId = null;
+  showWorkspaceDrawer(trigger);
+  renderWorkspaceDrawer();
+  byId('workspace-drawer-content').scrollTop = 0;
+  byId('workspace-drawer-title').focus({ preventScroll: true });
+  if (!repairState.data) void loadWorkspaceHealth();
+}
+
+byId('open-workspace-repair')?.addEventListener('click', event => openWorkspaceRepairDrawer(event.currentTarget));
+
 function renderWorkspaceDrawer() {
   if (!drawerState.page) return;
   const state = drawerState, listView = byId('workspace-drawer-list-view'), detail = byId('workspace-drawer-detail');
-  const listing = state.page === 'list', following = state.page === 'following', candidate = state.page === 'candidate';
-  listView.hidden = !listing; detail.hidden = listing || following || candidate;
+  const listing = state.page === 'list', following = state.page === 'following', candidate = state.page === 'candidate', repair = state.page === 'repair';
+  listView.hidden = !listing; detail.hidden = listing || following || candidate || repair;
   byId('following-picker').hidden = !following; byId('drawer-record-host').hidden = !candidate;
-  byId('workspace-drawer-back').hidden = listing || following;
+  byId('workspace-repair-panel').hidden = !repair;
+  byId('workspace-drawer-back').hidden = listing || following || repair;
   text('workspace-drawer-back', { highlight: '返回进展', list: '返回列表' }[state.stack.at(-1)?.page] ?? (candidate ? { search: '返回搜索结果', results: '返回处理名单', activity: '返回近期流水', triage: '返回分拣台', palette: '返回工作台' }[candidateOrigin?.source] ?? '返回人选名单' : '返回进展列表'));
-  text('workspace-drawer-title', following ? '选择关注岗位' : candidate ? '人选资料' : listing ? '近期进展' : '进展详情');
-  text('workspace-drawer-footer', following ? '个人关注与招聘状态分别保存。' : '资料与关注来自当前工作区。');
+  text('workspace-drawer-title', repair ? '工作区引导修复' : following ? '选择关注岗位' : candidate ? '人选资料' : listing ? '近期进展' : '进展详情');
+  text('workspace-drawer-footer', repair ? '所有写入前均自动备份，且不直接向招聘平台外发消息。' : following ? '个人关注与招聘状态分别保存。' : '资料与关注来自当前工作区。');
+  if (repair) { renderWorkspaceRepairPanel(); return; }
   if (following) { renderFollowingPicker(); return; }
   if (candidate) return;
   if (listing) {
@@ -1161,7 +1513,7 @@ function closeWorkspaceDrawer(restoreFocus = true) {
   const dialog = byId('workspace-drawer'), origin = drawerState.page === 'candidate' ? candidateOrigin : null;
   if (drawerState.page === 'list') drawerState.listScroll = byId('workspace-drawer-content').scrollTop;
   if (drawerState.page === 'candidate') closeCandidate();
-  drawerState.page = null; drawerState.stack = []; byId('following-picker').hidden = true;
+  drawerState.page = null; drawerState.stack = []; byId('following-picker').hidden = true; byId('workspace-repair-panel').hidden = true;
   for (const id of ['choose-following', 'workspace-choose-following']) byId(id).setAttribute('aria-expanded', 'false');
   if (dialog.open && typeof dialog.close === 'function') dialog.close(); else dialog.removeAttribute('open');
   byId('workspace-drawer-backdrop').hidden = true; document.querySelector('.app').removeAttribute('inert'); document.documentElement.classList.remove('drawer-open');
@@ -2987,7 +3339,7 @@ const snapshotController = createSnapshotController({
     const latest = next.runs?.reduce((current, run) => !current || run.createdAt > current.createdAt ? run : current, null);
     if (!first && latest && !snapshot.runs?.some(run => run.id === latest.id) && taskSelection.runId && latest.id !== taskSelection.runId) overviewState.pendingRunId = latest.id;
     snapshot = next; disconnected = false; render();
-    if (first && expectedWorkspaceKey && !workspaceBlocked) void overviewController.resume();
+    if (first && expectedWorkspaceKey && !workspaceBlocked) { void overviewController.resume(); void loadWorkspaceHealth(); }
   },
   onError: () => {
     if (workspaceBlocked) return;
@@ -3012,7 +3364,10 @@ const snapshotController = createSnapshotController({
 });
 byId('refresh-board').addEventListener('click', () => {
   void snapshotController.refresh({ invalidate: true });
-  if (expectedWorkspaceKey && !workspaceBlocked) void overviewController.refresh({ invalidate: true });
+  if (expectedWorkspaceKey && !workspaceBlocked) {
+    void overviewController.refresh({ invalidate: true });
+    void loadWorkspaceHealth();
+  }
 });
 function resumeReading() {
   pageActive = true; document.documentElement.dataset.pageVisible = String(!document.hidden);
