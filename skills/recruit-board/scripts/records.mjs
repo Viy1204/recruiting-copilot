@@ -323,7 +323,8 @@ async function candidateRecords(workspace, id, shared = null, archivesOnly = fal
   if (candidate.conflict) warnings.push('同一原人岗记录存在状态或评级冲突，详情保留各条台账文本');
   return { root, references, archives, detail: {
     candidate: { id: candidate.id, name: candidate.name, rawRole: candidate.rawRole, role: candidate.role, rawStatus: candidate.rawStatus, rating: candidate.rating },
-    background: uniqueText(rows, 3), notes: uniqueText(rows, 8), sourceRound: uniqueText(rows, 6), documents, warnings, progress
+    background: uniqueText(rows, 3), notes: uniqueText(rows, 8), sourceRound: uniqueText(rows, 6), documents, warnings, progress,
+    ledgerRevision: ledger.revision ?? null
   } };
 }
 

@@ -353,7 +353,7 @@ async function jsonRequest(url, init = {}) {
   const data = await response.json();
   if (!response.ok) {
     if (data.error?.code === 'WORKSPACE_MISMATCH') blockWorkspace();
-    throw new Error(data.error?.message ?? '本地操作失败，请重试');
+    throw Object.assign(new Error(data.error?.message ?? '本地操作失败，请重试'), { code: data.error?.code ?? null, status: response.status });
   }
   return data;
 }
@@ -1687,7 +1687,155 @@ function candidateProgressView(detail) {
   return section;
 }
 
-async function openCandidate(candidate, origin = 'stage', trigger = null, { preserveScroll = false } = {}) {
+function candidateEditorForm(detail, { origin, trigger, saveNotice = '' } = {}) {
+  const form = node('form', 'candidate-editor'); form.id = 'candidate-editor';
+  const grid = node('div', 'candidate-editor-grid');
+  const canonicalStatuses = STAGES.flatMap(stage => stage.statuses);
+
+  const statusField = node('div', 'candidate-editor-field');
+  const statusLabel = node('label', '', '状态'); statusLabel.htmlFor = 'candidate-edit-status';
+  const statusSelect = node('select'); statusSelect.id = 'candidate-edit-status'; statusSelect.name = 'status';
+  const currentStatus = detail.candidate.rawStatus;
+  if (!currentStatus) {
+    const placeholder = node('option', '', '状态冲突，请先核对台账');
+    placeholder.value = ''; placeholder.disabled = true; placeholder.selected = true;
+    statusSelect.append(placeholder);
+  } else if (!canonicalStatuses.includes(currentStatus)) {
+    const placeholder = node('option', '', `当前原状态：${currentStatus}（请选择标准状态）`);
+    placeholder.value = ''; placeholder.disabled = true; placeholder.selected = true;
+    statusSelect.append(placeholder);
+  }
+  for (const stage of STAGES) {
+    if (!stage.statuses.length) continue;
+    const group = document.createElement('optgroup'); group.label = stage.label;
+    for (const status of stage.statuses) {
+      const option = node('option', '', status); option.value = status;
+      if (status === currentStatus) option.selected = true;
+      group.append(option);
+    }
+    statusSelect.append(group);
+  }
+  statusField.append(statusLabel, statusSelect);
+
+  const ratingField = node('div', 'candidate-editor-field');
+  const ratingLabel = node('label', '', '评级'); ratingLabel.htmlFor = 'candidate-edit-rating';
+  const ratingInput = node('input'); ratingInput.id = 'candidate-edit-rating'; ratingInput.name = 'rating'; ratingInput.type = 'text';
+  ratingInput.maxLength = 200; ratingInput.placeholder = '如 A / B+ / 待定';
+  ratingInput.value = detail.candidate.rating ?? '';
+  ratingField.append(ratingLabel, ratingInput);
+  grid.append(statusField, ratingField);
+
+  const noteField = node('div', 'candidate-editor-field');
+  const noteHead = node('div', 'candidate-editor-note-head');
+  const noteLabel = node('label', 'candidate-editor-label', '评估与跟进备注'); noteLabel.htmlFor = 'candidate-edit-note';
+  const noteMode = node('select', 'candidate-editor-note-mode'); noteMode.id = 'candidate-edit-note-mode'; noteMode.name = 'noteMode'; noteMode.setAttribute('aria-label', '备注写入方式');
+  options(noteMode, [['append', '追加备注'], ['replace', '替换备注']], 'append');
+  noteHead.append(noteLabel, noteMode);
+  noteField.append(noteHead);
+  if (detail.notes) noteField.append(node('p', 'candidate-editor-current-note muted', `当前备注：${detail.notes}`));
+  const noteInput = node('textarea'); noteInput.id = 'candidate-edit-note'; noteInput.name = 'note'; noteInput.rows = 3;
+  noteInput.maxLength = 4000; noteInput.placeholder = '输入新备注（留空不修改原备注）';
+  noteMode.addEventListener('change', () => {
+    if (noteMode.value === 'replace') {
+      noteInput.placeholder = '输入完整备注（留空将清空原备注）';
+      if (!noteInput.value && detail.notes) noteInput.value = detail.notes;
+    } else {
+      noteInput.placeholder = '输入新备注（留空不修改原备注）';
+    }
+  });
+  noteField.append(noteInput);
+
+  const actions = node('div', 'candidate-editor-actions');
+  const saveButton = node('button', 'primary-button', '保存更改'); saveButton.type = 'submit';
+  if (!currentStatus) saveButton.disabled = true;
+  const statusMessage = node('p', 'candidate-editor-status muted', saveNotice);
+  statusMessage.setAttribute('role', 'status'); statusMessage.setAttribute('aria-live', 'polite');
+  actions.append(saveButton);
+
+  const confirmBox = node('div', 'candidate-editor-confirm'); confirmBox.hidden = true;
+  const confirmText = node('p', '', '');
+  const confirmActions = node('div', 'candidate-editor-actions');
+  const confirmForce = node('button', 'primary-button', '确认修改终态人选'); confirmForce.type = 'button';
+  const cancelForce = node('button', 'secondary-button', '取消'); cancelForce.type = 'button';
+  confirmActions.append(confirmForce, cancelForce);
+  confirmBox.append(confirmText, confirmActions);
+
+  const reloadBox = node('div', 'candidate-editor-reload'); reloadBox.hidden = true;
+  const reloadButton = node('button', 'secondary-button', '重新加载最新详情'); reloadButton.type = 'button';
+  reloadBox.append(reloadButton);
+
+  const controls = [statusSelect, ratingInput, noteMode, noteInput, saveButton, confirmForce, cancelForce, reloadButton];
+  const setBusy = busy => {
+    for (const control of controls) control.disabled = busy || (!currentStatus && control === saveButton);
+  };
+
+  let saving = false;
+  const submitUpdate = async (forceUpdate = false) => {
+    if (saving || workspaceBlocked) return;
+    if (!statusSelect.value) {
+      statusMessage.className = 'candidate-editor-status record-error';
+      statusMessage.textContent = '请选择标准状态后再保存';
+      statusSelect.focus();
+      return;
+    }
+    if (!detail.ledgerRevision) {
+      statusMessage.className = 'candidate-editor-status record-error';
+      statusMessage.textContent = '缺少台账版本信息，请重新加载候选详情';
+      reloadBox.hidden = false;
+      return;
+    }
+    saving = true; setBusy(true);
+    confirmBox.hidden = true; reloadBox.hidden = true;
+    statusMessage.className = 'candidate-editor-status muted';
+    statusMessage.textContent = '正在保存候选人更新…';
+    try {
+      const token = await ensureCsrfToken();
+      const result = await jsonRequest('/api/candidates/update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+        body: JSON.stringify({
+          candidateId: detail.candidate.id,
+          status: statusSelect.value,
+          rating: ratingInput.value,
+          note: noteInput.value,
+          replaceNote: noteMode.value === 'replace',
+          forceUpdate,
+          revision: detail.ledgerRevision
+        })
+      });
+      await snapshotController.refresh({ invalidate: true });
+      if (selectedCandidateId === detail.candidate.id) {
+        await openCandidate(detail.candidate, origin, trigger, { preserveScroll: true, saveNotice: result.message || '候选人信息已保存，原台账已备份' });
+      }
+    } catch (error) {
+      saving = false; setBusy(false);
+      if (error.code === 'LEDGER_TERMINAL_BLOCKED') {
+        statusMessage.textContent = '';
+        confirmText.textContent = `${error.message.replace(/；如确需修改请传 --force-update$/, '')}。确认后将强制更新该终态人选记录。`;
+        confirmBox.hidden = false;
+        confirmForce.focus({ preventScroll: true });
+      } else if (error.code === 'LEDGER_CONFLICT') {
+        statusMessage.className = 'candidate-editor-status record-error';
+        statusMessage.textContent = error.message;
+        reloadBox.hidden = false;
+        reloadButton.focus({ preventScroll: true });
+      } else {
+        statusMessage.className = 'candidate-editor-status record-error';
+        statusMessage.textContent = error.message;
+      }
+    }
+  };
+
+  form.addEventListener('submit', event => { event.preventDefault(); void submitUpdate(false); });
+  confirmForce.addEventListener('click', () => { void submitUpdate(true); });
+  cancelForce.addEventListener('click', () => { confirmBox.hidden = true; saveButton.focus({ preventScroll: true }); });
+  reloadButton.addEventListener('click', () => { void openCandidate(detail.candidate, origin, trigger, { preserveScroll: true }); });
+
+  form.append(grid, noteField, actions, confirmBox, reloadBox, statusMessage);
+  return form;
+}
+
+async function openCandidate(candidate, origin = 'stage', trigger = null, { preserveScroll = false, saveNotice = '' } = {}) {
   const pending = ++recordRequest;
   documentRequest++; selectedCandidateId = candidate.id;
   candidateOrigin = { source: origin, trigger, candidateId: candidate.id };
@@ -1713,13 +1861,13 @@ async function openCandidate(candidate, origin = 'stage', trigger = null, { pres
     const facts = node('dl', 'record-facts');
     const identityFacts = [['岗位', detail.candidate.role]];
     if (detail.candidate.rawRole && detail.candidate.rawRole !== detail.candidate.role) identityFacts.push(['原岗位', detail.candidate.rawRole]);
-    identityFacts.push(['原状态', detail.candidate.rawStatus ?? '状态冲突，请核对台账']);
     for (const [label, value] of identityFacts) {
       const row = node('div'); row.append(node('dt', '', label), node('dd', '', value)); facts.append(row);
     }
+    const editor = candidateEditorForm(detail, { origin, trigger, saveNotice });
     const evaluation = node('details', 'record-evaluation'), evaluationFacts = node('dl', 'record-facts');
-    evaluation.append(node('summary', 'panel-summary', '背景与评估'));
-    for (const [label, value] of [['评级', detail.candidate.rating || '未评级'], ['现职 / 背景', detail.background || '未填写'], ['评估备注', detail.notes || '未填写'], ['来源轮次', detail.sourceRound || '未填写']]) {
+    evaluation.append(node('summary', 'panel-summary', '背景与来源'));
+    for (const [label, value] of [['现职 / 背景', detail.background || '未填写'], ['来源轮次', detail.sourceRound || '未填写']]) {
       const row = node('div'); row.append(node('dt', '', label), node('dd', '', value)); evaluationFacts.append(row);
     }
     evaluation.append(evaluationFacts);
@@ -1766,7 +1914,7 @@ async function openCandidate(candidate, origin = 'stage', trigger = null, { pres
     associate.addEventListener('click', () => { void openMaterialPicker(detail, associate); });
     tools.append(node('h4', '', '本地资料'), associate);
     const drawerContent = byId('workspace-drawer-content'), savedScroll = preserveScroll ? drawerContent.scrollTop : 0;
-    content.replaceChildren(heading, facts, candidateProgressView(detail), tools, documents, preview, warnings, evaluation);
+    content.replaceChildren(heading, facts, editor, candidateProgressView(detail), tools, documents, preview, warnings, evaluation);
     if (preserveScroll) drawerContent.scrollTop = savedScroll;
   } catch (error) {
     if (pending === recordRequest) content.replaceChildren(node('p', 'record-error', error.message));
@@ -2417,7 +2565,7 @@ function render() {
   refreshButton.setAttribute('aria-label', refreshLabel); refreshButton.title = refreshLabel;
   sync.dataset.state = disconnected || ['error', 'stale'].includes(snapshot.status) ? 'error' : snapshot.status === 'partial' ? 'warning' : 'ok';
   byId('source-dot').dataset.state = sync.dataset.state;
-  text('source-status', disconnected ? '本地文件 · 连接断开' : snapshot.status === 'stale' ? '本地文件 · 数据陈旧' : snapshot.status === 'error' ? '本地文件 · 读取失败' : snapshot.status === 'partial' ? '本地文件 · 有读取提示' : '本地台账 · 候选资料只读');
+  text('source-status', disconnected ? '本地文件 · 连接断开' : snapshot.status === 'stale' ? '本地文件 · 数据陈旧' : snapshot.status === 'error' ? '本地文件 · 读取失败' : snapshot.status === 'partial' ? '本地文件 · 有读取提示' : '本地台账 · 支持人选编辑');
   text('updated', `最近读取 ${time(snapshot.generatedAt)}`);
   const diagnostics = byId('source-diagnostics');
   const config = snapshot.sources.config ?? { status: 'missing', updatedAt: null };

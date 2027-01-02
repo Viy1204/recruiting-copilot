@@ -5,7 +5,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { assertRunId } from '../model.mjs';
 import { MAX_FILE_BYTES, readSnapshot, resolveWorkspace, workspaceKeyForRoot } from './reader.mjs';
-import { readCandidateDetail, readCandidateDocument } from './records.mjs';
+import { candidateKey, readCandidateDetail, readCandidateDocument } from './records.mjs';
+import { upsertCandidate } from './ledger.mjs';
 import { readRoleInfo, setRoleStatus, setRoleAlias } from './roles.mjs';
 import { listCandidateMaterials, setCandidateMaterials } from './materials.mjs';
 import { readRunActivity, readRunHighlights, readRunResults } from './results.mjs';
@@ -51,7 +52,7 @@ const securityHeaders = {
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 };
 
-async function readJsonRequest(request, fields = ['role', 'status', 'revision'], invalidCode = 'ROLE_INPUT_INVALID') {
+async function readJsonRequest(request, fields = ['role', 'status', 'revision'], invalidCode = 'ROLE_INPUT_INVALID', optionalFields = []) {
   if (!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(request.headers['content-type'] ?? '')) throw Object.assign(new Error('保存请求必须使用 JSON'), { code: 'JSON_REQUIRED', status: 415 });
   const chunks = [];
   let size = 0;
@@ -63,8 +64,31 @@ async function readJsonRequest(request, fields = ['role', 'status', 'revision'],
   let value;
   try { value = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
   catch { throw Object.assign(new Error('请求正文不是有效 JSON'), { code: 'JSON_INVALID', status: 400 }); }
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== fields.length || Object.keys(value).some(key => !fields.includes(key))) throw Object.assign(new Error(`保存请求仅接受 ${fields.join('、')}`), { code: invalidCode, status: 400 });
+  const allowed = [...fields, ...optionalFields];
+  if (!value || typeof value !== 'object' || Array.isArray(value) || fields.some(key => !Object.hasOwn(value, key)) || Object.keys(value).some(key => !allowed.includes(key))) throw Object.assign(new Error(`保存请求仅接受 ${allowed.join('、')}`), { code: invalidCode, status: 400 });
   return value;
+}
+
+function parseCandidateUpdateInput(payload) {
+  const invalid = message => Object.assign(new Error(message), { code: 'CANDIDATE_INPUT_INVALID', status: 400 });
+  const [name, rawRole] = candidateKey(payload.candidateId);
+  if (typeof payload.status !== 'string' || !payload.status.trim()) throw invalid('状态必须为非空文本');
+  if (typeof payload.revision !== 'string' || !/^[a-f0-9]{64}$/.test(payload.revision)) throw invalid('台账版本标识无效');
+  if (payload.rating !== undefined && (typeof payload.rating !== 'string' || payload.rating.length > 200 || /[\x00-\x1f\x7f]/.test(payload.rating))) throw invalid('评级必须为有效单行文本');
+  if (payload.note !== undefined && (typeof payload.note !== 'string' || payload.note.length > 4000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(payload.note))) throw invalid('备注包含非法字符或超出长度上限');
+  if (payload.replaceNote !== undefined && typeof payload.replaceNote !== 'boolean') throw invalid('replaceNote 必须为布尔值');
+  if (payload.forceUpdate !== undefined && typeof payload.forceUpdate !== 'boolean') throw invalid('forceUpdate 必须为布尔值');
+  return {
+    name,
+    role: rawRole,
+    status: payload.status,
+    rating: payload.rating,
+    note: payload.note,
+    replaceNote: payload.replaceNote ?? false,
+    forceUpdate: payload.forceUpdate ?? false,
+    expectedRevision: payload.revision,
+    updateOnly: true
+  };
 }
 
 export async function createBoardServer({ workspace, now, read = readSnapshot }) {
@@ -122,7 +146,7 @@ export async function createBoardServer({ workspace, now, read = readSnapshot })
     const params = new URLSearchParams(url.searchParams);
     params.delete('workspace');
     const resource = `${url.pathname}${params.size ? `?${params}` : ''}`;
-    if (request.method === 'POST' && ['/api/roles/status', '/api/roles/alias', '/api/candidates/materials', '/api/decisions'].includes(resource)) {
+    if (request.method === 'POST' && ['/api/roles/status', '/api/roles/alias', '/api/candidates/materials', '/api/candidates/update', '/api/decisions'].includes(resource)) {
       const token = request.headers['x-csrf-token'];
       if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token) || !timingSafeEqual(Buffer.from(token), Buffer.from(csrfToken)) || (!sameOrigin && request.headers['sec-fetch-site'] !== 'same-origin')) {
         send(403, 'application/json; charset=utf-8', JSON.stringify({ error: { code: 'CSRF_REJECTED', message: '请从本机看板重新打开页面后再保存' } })); return;
@@ -138,6 +162,13 @@ export async function createBoardServer({ workspace, now, read = readSnapshot })
           overviewQueue = overviewQueue.then(() => { previousOverview = null; });
           const message = outcome.replayed ? '已返回先前提交的相同请求结果' : DECISION_MESSAGES[payload.operation];
           send(200, 'application/json; charset=utf-8', JSON.stringify({ ...outcome, message }));
+          return;
+        }
+        if (resource === '/api/candidates/update') {
+          const payload = await readJsonRequest(request, ['candidateId', 'status', 'revision'], 'CANDIDATE_INPUT_INVALID', ['rating', 'note', 'replaceNote', 'forceUpdate']);
+          const result = await upsertCandidate({ workspace: root, ...parseCandidateUpdateInput(payload) });
+          const { backup, ...data } = result;
+          send(200, 'application/json; charset=utf-8', JSON.stringify({ ...data, message: '候选人信息已保存，原台账已备份' }));
           return;
         }
         const materials = resource === '/api/candidates/materials', alias = resource === '/api/roles/alias';
