@@ -19,7 +19,6 @@ const LEGACY_IO_SCRIPTS = new Set([
   'reader.mjs',
   'records.mjs',
   'results.mjs',
-  'roles.mjs',
   'server.mjs',
   'storage.mjs',
   'vendor-ui-sdk-core.mjs'

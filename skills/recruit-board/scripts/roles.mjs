@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, open, readFile, realpath, rename, rm } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -13,6 +13,14 @@ import {
   updateFenceState
 } from '../model.mjs';
 import { insideWorkspace, MAX_FILE_BYTES, readSource, resolveWorkspace } from './reader.mjs';
+import {
+  decodeTextWithMeta,
+  ensureSafeDirectory,
+  readSafeWorkspaceFile,
+  withWorkspaceLock,
+  WORKSPACE_LOCK_FILES,
+  writeAtomicFile
+} from './workspace-io.mjs';
 
 export const ROLE_STATUSES = Object.freeze(['在招', '已下架', '已关闭', '暂停', '待核']);
 export const contextRevision = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -166,21 +174,6 @@ function applyRowCellEdits(text, rowStart, edits) {
   return updated;
 }
 
-function decodeContext(bytes) {
-  let encoding = 'utf8', bom = Buffer.alloc(0), body = bytes;
-  if (bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf]))) { bom = bytes.subarray(0, 3); body = bytes.subarray(3); }
-  else if (bytes.subarray(0, 2).equals(Buffer.from([0xff, 0xfe]))) { encoding = 'utf16le'; bom = bytes.subarray(0, 2); body = bytes.subarray(2); }
-  else if (bytes.subarray(0, 2).equals(Buffer.from([0xfe, 0xff]))) { encoding = 'utf16be'; bom = bytes.subarray(0, 2); body = bytes.subarray(2); }
-  try {
-    const text = new TextDecoder({ utf8: 'utf-8', utf16le: 'utf-16le', utf16be: 'utf-16be' }[encoding], { fatal: true, ignoreBOM: true }).decode(body);
-    return { text, encode: next => {
-      const output = Buffer.from(next, encoding === 'utf8' ? 'utf8' : 'utf16le');
-      if (encoding === 'utf16be') output.swap16();
-      return Buffer.concat([bom, output]);
-    } };
-  } catch { throw failure('CONTEXT_ENCODING', '岗位配置编码无法安全保留，请使用有效的 UTF-8 或带 BOM 的 UTF-16 文本'); }
-}
-
 export function replaceRoleStatus(text, roleOrId, status, { lastChange } = {}) {
   if (!ROLE_STATUSES.includes(status)) throw failure('ROLE_STATUS_INVALID', '岗位状态仅支持在招、已下架、已关闭、暂停或待核');
   const table = readRoleTable(text);
@@ -200,26 +193,22 @@ export function replaceRoleStatus(text, roleOrId, status, { lastChange } = {}) {
 }
 
 async function contextFile(root) {
-  const file = path.join(root, 'CONTEXT.md');
-  const info = await lstat(file);
-  if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_FILE_BYTES || !insideWorkspace(root, await realpath(file))) throw failure('CONTEXT_UNSAFE', '岗位配置必须是工作区内的普通文本文件');
-  const bytes = await readFile(file);
-  if (bytes.length > MAX_FILE_BYTES) throw failure('CONTEXT_TOO_LARGE', '岗位配置超过读取上限');
-  return { file, info, bytes, ...decodeContext(bytes) };
+  const res = await readSafeWorkspaceFile(root, 'CONTEXT.md', { label: '岗位配置' });
+  if (res.status === 'missing') throw failure('ENOENT', '岗位配置不存在', 404);
+  if (res.status === 'unsafe' || res.code === 'NOT_A_FILE') throw failure('CONTEXT_UNSAFE', '岗位配置必须是工作区内的普通文本文件');
+  if (res.status !== 'ok') {
+    if (res.code === 'FILE_TOO_LARGE') throw failure('CONTEXT_TOO_LARGE', '岗位配置超过读取上限');
+    throw failure('CONTEXT_UNSAFE', '岗位配置必须是工作区内的普通文本文件');
+  }
+  return { file: res.file, info: res.info, bytes: res.bytes, ...decodeTextWithMeta(res.bytes, { label: '岗位配置', code: 'CONTEXT_ENCODING', status: 400 }) };
 }
 
-async function configDirectory(root, create = false) {
-  const directory = path.join(root, '_shared');
-  let info;
-  try { info = await lstat(directory); }
-  catch (error) {
-    if (error.code !== 'ENOENT') throw failure('ROLE_CONFIG_UNREADABLE', '无法读取岗位归并配置目录', 422);
-    if (!create) return null;
-    await mkdir(directory, { recursive: true });
-    info = await lstat(directory);
-  }
-  if (!info.isDirectory() || info.isSymbolicLink() || !insideWorkspace(root, await realpath(directory))) throw failure('ROLE_CONFIG_UNSAFE', '岗位归并配置目录必须位于工作区内');
-  return directory;
+function configDirectory(root, create = false) {
+  return ensureSafeDirectory(root, ['_shared'], {
+    create,
+    code: 'ROLE_CONFIG_UNSAFE',
+    status: 400
+  });
 }
 
 async function roleConfig(root, configured) {
@@ -227,22 +216,17 @@ async function roleConfig(root, configured) {
   const value = { schemaVersion: SCHEMA_VERSION, statusStages: {}, roleAliases: {} };
   const missing = { file, bytes: null, info: null, value, parsed: readConfig(JSON.stringify(value), configured), revision: null, status: 'missing', encode: text => Buffer.from(text) };
   if (!await configDirectory(root)) return missing;
-  let info;
-  try { info = await lstat(file); }
-  catch (error) {
-    if (error.code === 'ENOENT') return missing;
+  const res = await readSafeWorkspaceFile(root, '_shared/recruit-board.config.json', { label: '岗位归并配置' });
+  if (res.status === 'missing') return missing;
+  if (res.status === 'unsafe' || res.code === 'NOT_A_FILE') throw failure('ROLE_CONFIG_UNSAFE', '岗位归并配置必须是工作区内的普通文件');
+  if (res.status !== 'ok') {
+    if (res.code === 'FILE_TOO_LARGE') throw failure('ROLE_CONFIG_TOO_LARGE', '岗位归并配置超过读取上限', 422);
     throw failure('ROLE_CONFIG_UNREADABLE', '无法读取岗位归并配置', 422);
   }
-  if (!info.isFile() || info.isSymbolicLink() || !insideWorkspace(root, await realpath(file))) throw failure('ROLE_CONFIG_UNSAFE', '岗位归并配置必须是工作区内的普通文件');
-  if (info.size > MAX_FILE_BYTES) throw failure('ROLE_CONFIG_TOO_LARGE', '岗位归并配置超过读取上限', 422);
-  let bytes;
-  try { bytes = await readFile(file); }
-  catch { throw failure('ROLE_CONFIG_UNREADABLE', '无法读取岗位归并配置', 422); }
-  if (bytes.length > MAX_FILE_BYTES) throw failure('ROLE_CONFIG_TOO_LARGE', '岗位归并配置超过读取上限', 422);
-  const revision = contextRevision(bytes);
+  const revision = contextRevision(res.bytes);
   try {
-    const decoded = decodeContext(bytes);
-    return { file, info, bytes, ...decoded, value: JSON.parse(decoded.text), parsed: readConfig(decoded.text, configured), revision, status: 'ok' };
+    const decoded = decodeTextWithMeta(res.bytes, { label: '岗位归并配置', code: 'ROLE_CONFIG_INVALID', status: 422 });
+    return { file: res.file, info: res.info, bytes: res.bytes, ...decoded, value: JSON.parse(decoded.text), parsed: readConfig(decoded.text, configured), revision, status: 'ok' };
   } catch { throw Object.assign(failure('ROLE_CONFIG_INVALID', '岗位归并配置的编码、JSON 或映射无效，请核对后重试', 422), { revision }); }
 }
 
@@ -276,31 +260,19 @@ export async function readRoleInfo(workspace) {
   return describeRoles(root, context, config);
 }
 
-async function controlDirectory(root) {
-  let directory = root;
-  for (const name of ['runtime', 'recruit-board', 'roles']) {
-    directory = path.join(directory, name);
-    await mkdir(directory, { recursive: true });
-    directory = await realpath(directory);
-    if (!insideWorkspace(root, directory)) throw failure('ROLE_DIRECTORY_UNSAFE', '岗位备份目录不能指向工作区外');
-  }
-  return directory;
+function withContextLock(root, operation) {
+  return withWorkspaceLock(root, WORKSPACE_LOCK_FILES.context, operation, {
+    lockedCode: 'ROLE_LOCKED',
+    lockedMessage: '岗位配置正在修改或仍有写入锁，请确认后重试',
+    unsafeCode: 'ROLE_DIRECTORY_UNSAFE'
+  });
 }
 
 export async function setRoleAlias({ workspace, role, target, revision }) {
   const validName = value => typeof value === 'string' && value.length > 0 && value.length <= 300 && value === value.trim() && !/[\u0000-\u001f\u007f]/.test(value);
   if (!validName(role) || (target !== null && !validName(target)) || (revision !== null && (typeof revision !== 'string' || !/^[a-f0-9]{64}$/.test(revision)))) throw failure('ROLE_ALIAS_INPUT_INVALID', '原岗位、目标岗位或配置版本无效');
   const root = await resolveWorkspace(workspace);
-  const directory = await controlDirectory(root);
-  const lockFile = path.join(directory, 'context.lock');
-  let lock;
-  try { lock = await open(lockFile, 'wx'); }
-  catch (error) {
-    if (error.code === 'EEXIST') throw failure('ROLE_LOCKED', '岗位配置正在修改或仍有写入锁，请确认后重试', 409);
-    throw error;
-  }
-  let temporary;
-  try {
+  return withContextLock(root, async directory => {
     const context = await contextFile(root);
     const configured = readRoles(context.text);
     const config = await roleConfig(root, configured);
@@ -331,38 +303,19 @@ export async function setRoleAlias({ workspace, role, target, revision }) {
       try { await saved.writeFile(config.bytes); await saved.sync(); }
       finally { await saved.close(); }
     }
-    temporary = path.join(root, '_shared', `.recruit-board.config-${randomUUID()}.tmp`);
-    const output = await open(temporary, 'wx', config.info ? config.info.mode & 0o777 : 0o600);
-    try { await output.writeFile(bytes); await output.sync(); }
-    finally { await output.close(); }
-    const currentContext = await contextFile(root);
-    if (contextRevision(currentContext.bytes) !== info.contextRevision) throw failure('CONTEXT_CONFLICT', '保存前检测到正式岗位配置变化，请重新读取后保存', 409);
-    const current = await roleConfig(root, configured);
-    if (current.revision !== revision) throw failure('CONFIG_CONFLICT', '保存前检测到岗位归并配置变化，请重新读取后保存', 409);
-    await rename(temporary, config.file);
+    await writeAtomicFile(config.file, bytes, {
+      mode: config.info ? config.info.mode & 0o777 : 0o600,
+      tempPrefix: '.recruit-board.config',
+      beforeRename: async () => {
+        const currentContext = await contextFile(root);
+        if (contextRevision(currentContext.bytes) !== info.contextRevision) throw failure('CONTEXT_CONFLICT', '保存前检测到正式岗位配置变化，请重新读取后保存', 409);
+        const current = await roleConfig(root, configured);
+        if (current.revision !== revision) throw failure('CONFIG_CONFLICT', '保存前检测到岗位归并配置变化，请重新读取后保存', 409);
+      }
+    });
     const nextInfo = await describeRoles(root, context, { revision: contextRevision(bytes), status: 'ok', parsed });
     return { ...nextInfo, changed: true, role, target, backup: backup ? path.relative(root, backup).split(path.sep).join('/') : null };
-  } finally {
-    if (temporary) await rm(temporary, { force: true });
-    await lock.close();
-    await rm(lockFile);
-  }
-}
-
-async function withContextLock(root, operation) {
-  const directory = await controlDirectory(root);
-  const lockFile = path.join(directory, 'context.lock');
-  let lock;
-  try { lock = await open(lockFile, 'wx'); }
-  catch (error) {
-    if (error.code === 'EEXIST') throw failure('ROLE_LOCKED', '岗位配置正在修改或仍有写入锁，请确认后重试', 409);
-    throw error;
-  }
-  try { return await operation(directory); }
-  finally {
-    await lock.close();
-    await rm(lockFile);
-  }
+  });
 }
 
 async function writeContextWithBackup(root, directory, context, nextText, expectedRevision) {
@@ -372,68 +325,44 @@ async function writeContextWithBackup(root, directory, context, nextText, expect
   const saved = await open(backup, 'wx');
   try { await saved.writeFile(context.bytes); await saved.sync(); }
   finally { await saved.close(); }
-  let temporary = path.join(root, `.CONTEXT-${randomUUID()}.tmp`);
-  try {
-    const output = await open(temporary, 'wx', context.info.mode & 0o777);
-    try { await output.writeFile(bytes); await output.sync(); }
-    finally { await output.close(); }
-    if (expectedRevision !== undefined) {
+  await writeAtomicFile(context.file, bytes, {
+    mode: context.info.mode & 0o777,
+    tempPrefix: '.CONTEXT',
+    beforeRename: expectedRevision === undefined ? null : async () => {
       const current = await contextFile(root);
       if (contextRevision(current.bytes) !== expectedRevision) throw failure('CONTEXT_CONFLICT', '保存前检测到岗位配置变化，请重新读取后保存', 409);
     }
-    await rename(temporary, context.file);
-    temporary = null;
-    return {
-      backup: path.relative(root, backup).split(path.sep).join('/'),
-      contextRevision: contextRevision(bytes)
-    };
-  } finally {
-    if (temporary) await rm(temporary, { force: true });
-  }
+  });
+  return {
+    backup: path.relative(root, backup).split(path.sep).join('/'),
+    contextRevision: contextRevision(bytes)
+  };
 }
 
 async function appendChangelog(root, entry, defaultMode = 0o644) {
-  const docsDir = path.join(root, 'docs');
-  let dirInfo;
-  try { dirInfo = await lstat(docsDir); }
-  catch (error) {
-    if (error.code !== 'ENOENT') throw failure('CHANGELOG_UNREADABLE', '无法读取变更日志目录', 422);
-    await mkdir(docsDir, { recursive: true });
-    dirInfo = await lstat(docsDir);
-  }
-  if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink() || !insideWorkspace(root, await realpath(docsDir))) {
-    throw failure('CHANGELOG_UNSAFE', '变更日志目录必须位于工作区内且不能是符号链接', 422);
-  }
+  const docsDir = await ensureSafeDirectory(root, ['docs'], {
+    create: true,
+    code: 'CHANGELOG_UNSAFE',
+    status: 422
+  });
   const changelogFile = path.join(docsDir, 'CHANGELOG.md');
   let existing = CHANGELOG_HEADER, fileMode = defaultMode || 0o644;
-  let fileInfo = null;
-  try { fileInfo = await lstat(changelogFile); }
-  catch (error) {
-    if (error.code !== 'ENOENT') throw failure('CHANGELOG_UNREADABLE', '无法读取变更日志', 422);
+  const res = await readSafeWorkspaceFile(root, 'docs/CHANGELOG.md', { label: '变更日志' });
+  if (res.status === 'unsafe' || res.code === 'NOT_A_FILE') {
+    throw failure('CHANGELOG_UNSAFE', '变更日志必须是工作区内的普通文件', 422);
   }
-  if (fileInfo) {
-    if (!fileInfo.isFile() || fileInfo.isSymbolicLink() || !insideWorkspace(root, await realpath(changelogFile))) {
-      throw failure('CHANGELOG_UNSAFE', '变更日志必须是工作区内的普通文件', 422);
-    }
-    if (fileInfo.size > MAX_FILE_BYTES) throw failure('CHANGELOG_TOO_LARGE', '变更日志超过大小上限', 422);
-    const raw = await readFile(changelogFile);
-    if (raw.length > MAX_FILE_BYTES) throw failure('CHANGELOG_TOO_LARGE', '变更日志超过大小上限', 422);
-    existing = decodeContext(raw).text;
-    fileMode = fileInfo.mode & 0o777;
+  if (res.status !== 'missing' && res.status !== 'ok') {
+    if (res.code === 'FILE_TOO_LARGE') throw failure('CHANGELOG_TOO_LARGE', '变更日志超过大小上限', 422);
+    throw failure('CHANGELOG_UNREADABLE', '无法读取变更日志', 422);
+  }
+  if (res.status === 'ok') {
+    existing = decodeTextWithMeta(res.bytes, { label: '变更日志', code: 'CONTEXT_ENCODING', status: 400 }).text;
+    fileMode = res.info.mode & 0o777;
   }
   const prefix = existing.length > 0 && !existing.endsWith('\n') ? `${existing}\n` : existing;
   const next = prefix + entry;
   if (Buffer.byteLength(next, 'utf8') > MAX_FILE_BYTES) throw failure('CHANGELOG_TOO_LARGE', '变更日志超过大小上限', 422);
-  let temporary = path.join(docsDir, `.CHANGELOG-${randomUUID()}.tmp`);
-  try {
-    const output = await open(temporary, 'wx', fileMode);
-    try { await output.writeFile(next, 'utf8'); await output.sync(); }
-    finally { await output.close(); }
-    await rename(temporary, changelogFile);
-    temporary = null;
-  } finally {
-    if (temporary) await rm(temporary, { force: true });
-  }
+  await writeAtomicFile(changelogFile, next, { mode: fileMode, tempPrefix: '.CHANGELOG' });
 }
 
 export async function setRoleStatus({ workspace, role, status, revision, reason, now }) {
