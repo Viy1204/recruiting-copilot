@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { GUARDRAIL_ALLOW_RE } from './check-repo-guardrails.mjs';
 
 const limit = 62;
@@ -405,6 +404,6 @@ function check(root) {
   if (!process.exitCode) console.log('PASS: comment ratchet (' + count + '/' + limit + ' comments, ' + lines + ' lines, ' + files + ' files)');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.filename === path.resolve(process.argv[1])) {
   check(path.resolve(process.argv[2] ?? '.'));
 }

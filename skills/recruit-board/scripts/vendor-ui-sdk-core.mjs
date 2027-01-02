@@ -1,8 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-const scriptDir = path.dirname(fileURLToPath(import.meta.url));
+const scriptDir = import.meta.dirname;
 const boardRoot = path.resolve(scriptDir, '..');
 const repoRoot = path.resolve(boardRoot, '..', '..');
 

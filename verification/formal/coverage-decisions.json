@@ -8,7 +8,7 @@
     },
     {
       "path": "skills/recruit-board/scripts/decisions.mjs",
-      "sha256": "02509291e57954fae6cfb99fc27ebec15ff2961f50ea8396049470396740f075"
+      "sha256": "87b1b5dcb506b2daa671a40d83cf03d7c0c5242e1638d38dcdb2f5b9f608e41a"
     },
     {
       "path": "skills/recruit-board/scripts/storage.mjs",

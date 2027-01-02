@@ -4,7 +4,7 @@
   "sources": [
     {
       "path": "skills/recruit-board/scripts/roles.mjs",
-      "sha256": "5518782c8b421029d61bdcb973080c9931f9885ce7c366ac15958f10899aa20d"
+      "sha256": "9c30f59e689ecc5726d719b6e70f04717eac2d194f8b9828d505dc1426a73f83"
     },
     {
       "path": "skills/recruit-board/model.mjs",

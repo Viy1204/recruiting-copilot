@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, readFile, realpath, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import {
   KNOWN_ROLE_STATUSES,
   ROLE_ID_PATTERN,
@@ -689,7 +688,7 @@ function roleError(error) {
   return { error: { code: safeCode, message: safeMessage } };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.filename === path.resolve(process.argv[1])) {
   try { process.stdout.write(`${JSON.stringify(await rolesCLI(process.argv.slice(2)))}\n`); }
   catch (error) { process.stderr.write(`${JSON.stringify(roleError(error))}\n`); process.exitCode = 1; }
 }

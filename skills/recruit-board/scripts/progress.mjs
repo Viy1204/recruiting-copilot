@@ -1,7 +1,6 @@
 import { mkdir, open, readFile, realpath, rename, rm, lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { pathToFileURL } from 'node:url';
 import { assertRunId, createRun, transitionRun, validateRun, WORKFLOWS } from '../model.mjs';
 import { insideWorkspace, MAX_FILE_BYTES, resolveWorkspace } from './reader.mjs';
 import { initializeDecisions, readDecision } from './decisions.mjs';
@@ -128,7 +127,7 @@ export async function progressCLI(argv) {
   });
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.filename === path.resolve(process.argv[1])) {
   try { process.stdout.write(`${JSON.stringify(await progressCLI(process.argv.slice(2)), null, 2)}\n`); }
   catch (error) { process.stderr.write(`招聘进度：${error.message}\n`); process.exitCode = 1; }
 }

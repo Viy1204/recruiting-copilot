@@ -1,5 +1,4 @@
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { readConfig, readRoles, readRoleTable } from '../model.mjs';
 import { resolveWorkspace } from './reader.mjs';
 import {
@@ -404,7 +403,7 @@ export async function roleContextCLI(argv) {
   return jsonResult;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.filename === path.resolve(process.argv[1])) {
   const argv = process.argv.slice(2);
   const wsIdx = argv.indexOf('--workspace');
   const rawWs = wsIdx >= 0 ? argv[wsIdx + 1] : null;

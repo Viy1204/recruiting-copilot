@@ -1,6 +1,5 @@
 import http from 'node:http';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { assertRunId } from '../model.mjs';
 import { resolveWorkspace, workspaceKeyForRoot } from './reader.mjs';
 
@@ -76,7 +75,7 @@ export async function connectCLI(args) {
   return probeBoard(options);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.filename === path.resolve(process.argv[1])) {
   try { process.stdout.write(`${JSON.stringify(await connectCLI(process.argv.slice(2)))}\n`); }
   catch (error) {
     process.stderr.write(`${JSON.stringify({ error: { code: error.code === 'CONNECT_INPUT_INVALID' ? error.code : 'CONNECT_FAILED', message: error.code === 'CONNECT_INPUT_INVALID' ? error.message : '看板连接探测失败，请检查本机服务与工作区' } })}\n`);
