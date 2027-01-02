@@ -1,22 +1,34 @@
 # 双通道寻源命令与坑
 
-命令细节的权威是 `boss help` / `liepin help`；这里只放**编排流程实际用到的调用形态**和实测踩过的坑。
-两个 CLI 都驱动本机真实浏览器（Chrome/Edge），需要先各跑一次 `boss login` / `liepin login` 扫码登录，登录态持久化。
+命令细节的权威是 `boss help` / `liepin help`；这里放**双通道统一契约**、**编排流程实际用到的调用形态**和实测踩过的坑。
+两个 CLI 都驱动本机真实浏览器（Chrome/Edge），登录态持久化；`boss login` 和 `liepin login` 都会先探测现有会话是否仍有效，有效则直接复用，并统一支持 `--wait` / `--no-wait`。
 
-## Boss 直聘（装的是 fork：`Viy1204/boss-cli` / `@viyzhu/boss-cli-fork`）
+## 双通道统一 CLI 契约（`boss-cli` & `liepin-cli`）
+
+两个 CLI 保持向后兼容，并对齐同一套增量契约：
+
+- **纯 JSON 输出**：所有核心命令均支持 `--json`，stdout 仅输出合法 JSON（无前导非 JSON 文本），进度日志与错误信息全部走 stderr；不再需要 Boss 纯文本解析绕路或猎聘 JSON 截断前缀。
+- **统一退出码**：`0` 正常返回（动作类命令仍须核对 `success` / `confirmed` 等字段）；`1` 一般错误；`2` 登录态失效（执行对应 `login` 恢复）；`3` 风控、安全验证或页面失效（立即停止自动化，不自动重试）。两家 CLI 错误输出均只打清晰消息，不吐原始堆栈。
+- **统一命令别名与浏览器关闭**：两家 CLI 均支持同一套规范动词与历史兼容名，非交互模式下均可使用 `quit` 或 `shutdown` 关闭常驻浏览器（`boss` 开发交互式 REPL 中的 `quit` 仍仅退出 REPL）。
+- **统一无头环境变量护栏**：主无头开关为 `RECRUIT_BROWSER_HIDDEN`（历史专属覆盖项 `BOSS_BROWSER_HEADLESS` / `LIEPIN_HEADLESS` 保留兼容），两家均**默认有头，严禁开启无头**。
+
+| 目的 | 统一动词（双端通用） | Boss 直聘调用示例（兼容名：`list` / `positions` / `preview` / `chat` / `shutdown`） | 猎聘调用示例（兼容名：`list` / `positions` / `preview` / `chat` / `shutdown`） |
+|---|---|---|---|
+| 查未读 / 会话列表 | `chatlist` | `boss chatlist --unread --json`（积压超 40 条加 `--all` / `--limit <N>` / `--tab 新招呼`） | `liepin chatlist --json`（过滤 `unread_count` 非 `"0"`） |
+| 查在招职位 | `joblist` | `boss joblist --json`（实测见下方说明，探岗位可用 `boss recommend <岗位关键字>`） | `liepin joblist --json`（取 `jobId` / `ejobId`） |
+| 人才库搜索 | `search` | `boss search <关键词...> [--job <岗位关键字>] [--exclude-viewed] [--exclude-colleague-exchange] [筛选参数] --json` | `liepin search "<关键词>" --city <城市> --json` |
+| 推荐池 | `recommend` | `boss recommend <岗位关键字> --json` | `liepin recommend --json`（**无 age 字段**） |
+| 在线简历预览 / 详情 | `resume` | `boss resume <姓名> --json`（搜索池 `0.8.14+` 用 `boss preview --index <序号> --snapshot-ref <引用> --json`） | `liepin resume <resume_id> [--source search\|recommend\|talent\|chat] --json` |
+| 打开会话 / 查消息 | `chatmsg` | `boss chatmsg "<姓名>" --json` → `boss action resume` | `liepin chatmsg "<im_id>" --limit 50 --json` |
+| 打招呼 | `greet` | 推荐池：`boss greet <姓名> --job <岗位关键字> --json`；搜索池：`boss greet --index <序号> --snapshot-ref <引用> --job "<拟联系岗位的唯一关键词>" [--dry-run] --json` | `liepin greet <resume_id> --ejobId <职位ID> --message "话术" [--source ...] --json` |
+| 登录检查 / 扫码 | `login` | `boss login [--wait \| --no-wait] --json`（默认及 `--no-wait` 立即返回，`--wait` 轮询） | `liepin login [--wait \| --no-wait] --json`（默认 `--wait` 轮询，`--no-wait` 立即返回） |
+| 投递池（猎聘专属） | `talent` | — | `liepin talent --json` |
+| 关闭常驻浏览器 | `quit` / `shutdown` | `boss quit --json` 或 `boss shutdown --json` | `liepin quit --json` 或 `liepin shutdown --json` |
+
+## Boss 直聘平台细则（fork：`Viy1204/boss-cli` / `@viyzhu/boss-cli-fork`）
 
 > ⚠️ **不是上游 `@joohw/boss-cli`**。fork 从 0.8.0 起行为已经分叉（见下方「筛选条件」），
 > 照上游文档写命令会出错。以本机 `boss help` 为准。
-
-| 目的 | 命令 |
-|---|---|
-| 查未读 | `boss list --unread`（首屏 40 条）；积压超 40 条或查新招呼池用 `boss list --all --unread`、`boss list --limit <N> --unread` 或 `boss list --tab 新招呼 --all --unread`（`0.8.12+`） |
-| 人才库搜索（**姓名打码**，全网牛人） | `boss search <关键词...> [--job <岗位关键字>] [--exclude-viewed] [--exclude-colleague-exchange] [筛选参数]` |
-| 推荐池（**姓名不打码**，每人标「可打招呼/已打招呼」） | `boss recommend <岗位关键字>` |
-| 推荐页逐名打招呼 | `boss greet <姓名> --job <岗位关键字>` |
-| **搜索池**打招呼（姓名打码，按序号） | `boss greet --index <序号> --snapshot-ref <引用> --job "<拟联系岗位的唯一关键词>" [--dry-run]`（`0.8.14+` 须带 `--snapshot-ref`） |
-| 在线简历预览（**耗每日查看额度**，按需） | `boss preview <姓名>`（搜索池 `0.8.14+` 用 `boss preview --index <序号> --snapshot-ref <引用>`） |
-| 打开会话 / 取简历 | `boss chat "<姓名>"` → `boss action resume` |
 
 关键行为与坑：
 - **没有 `boss search --greet auto` 这种东西**，别写（会直接吐用法错误退出）。搜索池要打招呼是**两步**：
@@ -69,20 +81,9 @@
 
 结果标题里回显的条件是**从页面实时读的**，所以标题里没写的条件就是真没生效——可以拿它核对这轮到底按什么口径搜的。
 
-## 猎聘（`@viyzhu/liepin-cli`，招聘者端，`--json` 友好）
-
-| 目的 | 命令 |
-|---|---|
-| 查未读 | `liepin chatlist --json`（过滤 `unread_count` 非 "0"） |
-| 拿 ejobId（打招呼要绑职位） | `liepin joblist --json` |
-| 搜索（返回 resume_id/im_id/user_id/age/degree...） | `liepin search "<关键词>" --city <城市> --json` |
-| 推荐（**无 age 字段**，年龄硬规则难核） | `liepin recommend --json` |
-| 投递池 | `liepin talent` |
-| 查简历 | `liepin resume <talentId> [--source search\|recommend\|talent\|chat]` |
-| 打招呼（自定义消息，绑职位） | `liepin greet <resume_id> --ejobId <职位ID> --message "话术" [--source ...] --json` |
+## 猎聘平台细则（`@viyzhu/liepin-cli`，招聘者端）
 
 关键行为与坑：
-- `search`/`recommend` 输出的 JSON 前面有非 JSON 前缀（"正在跳转…"），解析时从第一个 `[` 截取。
 - **打招呼绑的是 `resume_id`（不是 user_id）**，`--ejobId` 从 joblist 取；只有 resume_id 支持 `--message`。
 - **recommend 无 age 字段，但 `search` 属高敏接口**：如果 CONTEXT 有年龄硬规则，用 `search` 带筛选参数精搜，不要按公司名循环连发 `search`（2026-11-18 实测连续约 36 次直接触发验证页硬拦）。单批连续 `search` 不超过 15 次，之后强制停顿 ≥5 分钟；不需要年龄硬筛时优先用 `recommend`。
 - **列表先筛再调 `liepin resume`，严禁全量拉简历**：优先用 `search` 筛选参数和列表字段排除明显不匹配的人，只对过初筛的候选人查详情。实测单日调用 `resume` 900–1,100 次会触发软限流，固定毫秒间隔（零抖动）会放大自动化特征。建议单日 ≤300 份、速率 ≤3 份/分钟，间隔 2–8 秒随机抖动，每 10 份插 30–90 秒长停顿；调用 `resume` / `greet` 时按候选人实际来源传 `--source`（CLI 支持时），避免恒报 `R_SEARCH_CONDITION`。
@@ -115,8 +116,7 @@
 
 ### ⛔ 禁止事项：不要开无头
 
-不要设 `BOSS_BROWSER_HEADLESS=true` / `LIEPIN_HEADLESS=true`，也不要设
-`RECRUIT_BROWSER_HIDDEN=true`（后者是**统一覆盖开关**，一把把两家都拖进无头）。
+不要设主无头开关 `RECRUIT_BROWSER_HIDDEN=true`（一把把两家都拖进无头），也不要设历史兼容覆盖项 `BOSS_BROWSER_HEADLESS=true` / `LIEPIN_HEADLESS=true`。
 
 即使用户抱怨窗口抢焦点、即使你觉得无头更清爽、即使某个命令在无头下跑得更顺——**都不要开无头**。
 真要开，必须用户明确说「我知道有封号风险，开无头」。
@@ -148,8 +148,8 @@ BOSS 被限期间的好消息：限制**只针对 web 端**，用户可以用 BO
 ### 关掉常驻浏览器
 
 ```bash
-boss shutdown       # 关 Boss 的浏览器（名字不是 quit —— 交互模式里 quit 是退 REPL）
-liepin quit         # 关猎聘的浏览器
+boss quit           # 或 boss shutdown（非交互模式通用；boss 交互 REPL 中 quit 仍仅退出 REPL）
+liepin quit         # 或 liepin shutdown
 ```
 
 两个 CLI 的浏览器都**跨命令常驻**（命令结束只断 CDP），所以面板能一直连着；
