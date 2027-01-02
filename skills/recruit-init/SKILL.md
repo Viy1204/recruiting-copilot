@@ -16,42 +16,20 @@ description: >
 
 工作区建立后按 [`跨轮事项与重点`](../recruit-board/references/decisions.md) 读取已有未决事项。需要用户决定且暂未处理的问题登记为工作区或岗位事项；普通安装动作不一律变成“待你确认”。初始化已核实的关键结果及时记 `highlight`；新事项和重点按共享契约填写 `context`，整个工作区用 `scope:workspace` 且不附人岗，已确认的单岗用 `scope:role` 和 `role`。`details` 只记适用的核实短文本，最多 8 项，不填虚构人选；旧格式继续可读。结束 run 前写 `summary`，未确认岗位要求保留待办而不宣称梳理完成。
 
-## Step 1 前置依赖检查
+## Step 1 统一前置检查、依赖安装与登录引导
 
-先定位本 `SKILL.md` 所在的目录，然后运行它自带的安装脚本。在本模板仓库根目录中的命令是：
+先定位本 `SKILL.md` 所在的目录，优先运行统一 Node CLI `skills/recruit-init/scripts/setup.mjs`（或在仓库根目录运行 `npm run setup`）。它整合了前置检查、CLI 安装/升级、登录引导、工作区建立与 Skill 注册：
 
 ```bash
-sh skills/recruit-init/scripts/install-dependencies.sh
+node skills/recruit-init/scripts/setup.mjs --workspace "<workspace>"
 ```
 
-脚本会检查 Node.js ≥22，安装 Boss / 猎聘 CLI，并在 macOS 等环境中自动修复 npm
-全局命令的 `PATH`。默认安装固定的 Boss 维护包
-`@viyzhu/boss-cli-fork@0.8.16`，猎聘使用 `@viyzhu/liepin-cli` 的 npm 默认版本。
-如需替换来源，可在运行前设置 `BOSS_CLI_SOURCE` 或 `LIEPIN_CLI_SOURCE`。
-
-如果当前 agent 没有全局安装权限，先给同一脚本加 `--check-only`
-获取诊断结果。**无论是权限、Node/npm/git 缺失、网络、构建还是包安装失败，
-都不阻塞建工作区**：记下原始错误和待用户处理项，继续 Step 2，不要在同一失败路径上反复重试。
-
-安装后依次确认：
-
-1. `node --version` —— 需要 Node ≥22。没有 → 引导去 https://nodejs.org 装 LTS。
-2. `boss help` —— Boss 直聘 CLI。没有 → 重跑安装脚本。默认从 npm 安装上述固定版本。
-   若用 `BOSS_CLI_SOURCE` 指定带 ref 的 git 来源，本脚本先构建并打包，再安装持久化包文件，
-   避免部分 npm 版本将 git 全局安装留成指向临时缓存的符号链接。
-3. `liepin --version` —— 猎聘 CLI。没有 → 重跑同一安装脚本，不另外维护第二条安装路径。
-4. 本机装有 Chrome 或 Edge（两个 CLI 都靠它驱动真实浏览器）。
-5. **可选**：`lark-cli --version` —— 有且已配置飞书应用凭证 → 日报出飞书云文档、
-   约面试可直接建日历日程，也可从飞书邮箱收取简历；没有 → 明确告知用户
-   "日报将输出本地 Markdown 到 runtime/reports/，约面试提供手动建会清单，邮箱简历需本地提供；
-   寻源、本地简历 review 和台账功能不受影响"。**不要求用户必须装。**
-
-在 macOS 上，如果 npm 全局命令目录原本不在 `PATH`，脚本会用可重复执行的配置块
-更新当前 shell 的配置文件（zsh 为 `~/.zprofile`，bash 为 `~/.bash_profile`）：
-安装过程立即使用新路径，用户之后新开的终端也会自动生效。
-
-装好 CLI 后提醒用户各跑一次 `boss login` 和 `liepin login`（扫码登录，登录态持久化）。
-如果用户此刻登录不了（比如手机不在身边），记入收尾提醒，继续建仓。
+- 默认安装固定版本 `@viyzhu/boss-cli-fork@0.8.16` 与 `@viyzhu/liepin-cli`（可用 `BOSS_CLI_SOURCE` / `LIEPIN_CLI_SOURCE` 覆盖）；需要同步升级两个 CLI 时加 `--upgrade`。
+- 仅诊断环境、不写文件也不安装包时加 `--check-only`（无全局安装权限时优先用 `--check-only --skip-install` 获取诊断）。
+- 脚本会检查 Node.js ≥22、本机 Chrome / Edge、`boss-cli` 与 `liepin-cli` 版本及本地登录态，并引导执行 `boss login` / `liepin login`；在 macOS/Linux 上按需幂等修复 npm 全局 `PATH`。
+- **可选**：若未检测到 `lark-cli`，明确告知用户"日报将输出本地 Markdown 到 runtime/reports/，约面试提供手动建会清单，邮箱简历需本地提供；寻源、本地简历 review 和台账功能不受影响"，**不要求必须安装**。
+- **无论是权限、Node/npm/git 缺失、网络、包安装失败，还是用户此刻无法扫码登录，都不阻塞建工作区**：记下原始错误和待用户处理项，继续后续步骤，不要在同一失败路径上反复重试。
+- 如需兼容旧 shell 入口，仍保留 `scripts/install-dependencies.sh` 与 `scripts/register-workspace-skills.sh`。
 
 ## Step 2 创建工作区骨架
 
@@ -95,27 +73,15 @@ sh skills/recruit-init/scripts/install-dependencies.sh
 
 ### 老工作区平滑升级
 
-遇到已有工作区需要补齐 `role_id`、七列表、热态卡片与 `docs/CHANGELOG.md` 时，**严禁让 AI 手工改写或摘要压缩长版 `CONTEXT.md`**。按以下顺序执行确定性迁移：
+遇到已有工作区需要补齐 `role_id`、七列表、热态卡片、`docs/CHANGELOG.md` 或解决 `UNMAPPED_LEDGER_STATUS` / `LEGACY_AGENTS_MD` 告警时，**严禁让 AI 手工改写或摘要压缩长版 `CONTEXT.md`**。
 
-1. 先预览迁移方案，不改任何文件：
-   `node skills/recruit-board/scripts/workspace.mjs migrate --workspace "<workspace>" --dry-run`
-2. 把预览结果汇报给用户并确认。
-3. 确认后执行幂等迁移并校验结果：
-   `node skills/recruit-board/scripts/workspace.mjs migrate --workspace "<workspace>"`
-   `node skills/recruit-board/scripts/workspace.mjs validate --workspace "<workspace>"`
-4. 逐项处理 `validate` 输出的升级告警，避免新旧口径打架：
-   - 出现 `UNMAPPED_LEDGER_STATUS`：把历史自由文本状态补入 `_shared/recruit-board.config.json` 的 `statusStages`（不改台账原记录），确保看板与终态保护一致。
-   - 出现 `LEGACY_AGENTS_MD`：核对本地 `AGENTS.md`，将岗位/台账/校验入口切至 `skills/recruit-board/scripts/` 下的确定性命令，并删除与 `CONTEXT.md` 重复或冲突的初筛硬规则与硬编码岗位轮转名单（修复模式不自动覆盖旧 `AGENTS.md`）。
-
-复制完成后，定位本 `SKILL.md` 同目录下的 `scripts/register-workspace-skills.sh`，执行：
-
-```bash
-sh skills/recruit-init/scripts/register-workspace-skills.sh <workspace>
-```
-
-脚本为 `.agents/skills/`、`.claude/skills/`、`.qoder/skills/` 创建指向同一份
-`skills/` 的相对符号链接。它可重复执行：正确链接保持不变；遇到已有文件、目录或指向其他位置的链接时
-只报告并保留，**绝不覆盖**。
+- **推荐方式**：在招聘工作台打开引导修复抽屉，直接预览迁移结果、通过下拉框映射未归类台账状态、显式确认后备份并同步 `AGENTS.md`，并在界面内重新校验。
+- **命令行方式**（或自动化场景）：
+  1. 先预览迁移方案，不改任何文件：`node skills/recruit-board/scripts/workspace.mjs migrate --workspace "<workspace>" --dry-run`
+  2. 确认后执行幂等迁移并校验结果：
+     `node skills/recruit-board/scripts/workspace.mjs migrate --workspace "<workspace>"`
+     `node skills/recruit-board/scripts/workspace.mjs validate --workspace "<workspace>"`
+  3. 若需补齐目录与项目级 Skill 入口，运行 `node skills/recruit-init/scripts/setup.mjs --workspace "<workspace>" --skip-install --skip-login`（兼容脚本 `sh skills/recruit-init/scripts/register-workspace-skills.sh <workspace>` 同样可用，均保留已有文件、目录和自定义链接，**绝不覆盖**）。
 
 兼容边界：
 - Codex 自动扫描 `.agents/skills/`；Qoder 自动扫描 `.qoder/skills/`；Claude Code 使用 `.claude/skills/`。

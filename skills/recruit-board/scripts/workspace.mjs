@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   KNOWN_ROLE_STATUSES,
   parseRoleStatus,
@@ -10,7 +10,9 @@ import {
   readRoles,
   readRoleTable,
   ROLE_ID_PATTERN,
+  SCHEMA_VERSION,
   selectRoles,
+  STAGES,
   updateFenceState
 } from '../model.mjs';
 import { resolveWorkspace } from './reader.mjs';
@@ -263,7 +265,12 @@ export async function validateWorkspace(
         pushWarning(
           'UNMAPPED_LEDGER_STATUS',
           `台账有 ${unmappedTotal} 条记录（${parsedLedger.unknownStatuses.length} 种状态）未映射到看板阶段：${sample}；建议补齐 _shared/recruit-board.config.json 的 statusStages`,
-          { path: '02-sourcing/dedup-ledger.csv', count: unmappedTotal, distinct: parsedLedger.unknownStatuses.length }
+          {
+            path: '02-sourcing/dedup-ledger.csv',
+            count: unmappedTotal,
+            distinct: parsedLedger.unknownStatuses.length,
+            statuses: parsedLedger.unknownStatuses
+          }
         );
       }
     } catch (error) {
@@ -694,6 +701,216 @@ export async function migrateWorkspace(workspace, { dryRun = false, now } = {}) 
   });
 }
 
+const REPAIRABLE_WARNING_CODES = new Set([
+  'UNMAPPED_LEDGER_STATUS',
+  'LEGACY_ROLE_TABLE',
+  'ROLE_STATUS_ANNOTATED',
+  'CHANGELOG_MISSING',
+  'LEGACY_AGENTS_MD'
+]);
+
+const MAPPABLE_STAGE_OPTIONS = Object.freeze(
+  STAGES.filter(stage => stage.id !== 'unclassified').map(stage => Object.freeze({ id: stage.id, label: stage.label }))
+);
+const MAPPABLE_STAGE_IDS = new Set(MAPPABLE_STAGE_OPTIONS.map(stage => stage.id));
+const BUNDLED_AGENTS_TEMPLATE_PATH = fileURLToPath(new URL('../../recruit-init/templates/AGENTS.md', import.meta.url));
+
+async function readAgentsTemplateText(root) {
+  const localTemplate = await readSafeFile(root, 'skills/recruit-init/templates/AGENTS.md', 'AGENTS.md 模板');
+  if (localTemplate.status === 'ok') return localTemplate.text;
+  const handle = await open(BUNDLED_AGENTS_TEMPLATE_PATH, 'r');
+  try {
+    return await handle.readFile('utf8');
+  } finally {
+    await handle.close();
+  }
+}
+
+async function writeBackupBytes(root, prefix, ext, bytes, stamp) {
+  const backupsDir = await ensureSafeDirectory(root, ['runtime', 'recruit-board', 'roles']);
+  const backupFile = path.join(backupsDir, `${prefix}-${stamp}-${randomUUID()}.${ext}`);
+  const saved = await open(backupFile, 'wx');
+  try {
+    await saved.writeFile(bytes);
+    await saved.sync();
+  } finally {
+    await saved.close();
+  }
+  return path.relative(root, backupFile).split(path.sep).join('/');
+}
+
+export async function getWorkspaceHealth(workspace) {
+  const root = await resolveWorkspace(workspace);
+  const validation = await validateWorkspace(root);
+  let migrationPreview = null;
+  try {
+    migrationPreview = await migrateWorkspace(root, { dryRun: true });
+  } catch (error) {
+    migrationPreview = {
+      dryRun: true,
+      changed: false,
+      actions: [],
+      addedRoleIds: [],
+      normalizedStatuses: [],
+      repairedBlankSplits: [],
+      createChangelog: false,
+      createLogsDir: false,
+      error: { code: error.code ?? 'MIGRATE_PREVIEW_ERROR', message: sanitizeWorkspaceMessage(error.message, root) }
+    };
+  }
+
+  const unmappedWarning = validation.warnings.find(w => w.code === 'UNMAPPED_LEDGER_STATUS');
+  const unmappedStatuses = Array.isArray(unmappedWarning?.statuses) ? unmappedWarning.statuses : [];
+  const hasLegacyAgentsMd = validation.warnings.some(w => w.code === 'LEGACY_AGENTS_MD');
+  const hasLegacyRoleTable = validation.warnings.some(w => w.code === 'LEGACY_ROLE_TABLE' || w.code === 'ROLE_STATUS_ANNOTATED');
+  const repairableWarnings = validation.warnings.filter(w => REPAIRABLE_WARNING_CODES.has(w.code));
+
+  return {
+    ok: validation.ok,
+    errors: validation.errors,
+    warnings: validation.warnings,
+    stats: validation.stats,
+    migrationPreview,
+    unmappedStatuses,
+    stageOptions: MAPPABLE_STAGE_OPTIONS,
+    hasLegacyAgentsMd,
+    hasLegacyRoleTable,
+    repairable: repairableWarnings.length > 0 || Boolean(migrationPreview?.changed)
+  };
+}
+
+export async function repairWorkspace(
+  workspace,
+  { migrate = false, statusMappings = {}, syncAgentsMd = false, confirmAgentsMd = false, now } = {}
+) {
+  const root = await resolveWorkspace(workspace);
+  if (typeof migrate !== 'boolean' || typeof syncAgentsMd !== 'boolean' || typeof confirmAgentsMd !== 'boolean') {
+    throw appError('REPAIR_INPUT_INVALID', '修复参数类型无效', 400);
+  }
+  if (!statusMappings || typeof statusMappings !== 'object' || Array.isArray(statusMappings)) {
+    throw appError('REPAIR_INPUT_INVALID', 'statusMappings 必须是键值对象', 400);
+  }
+  if (syncAgentsMd && !confirmAgentsMd) {
+    throw appError('AGENTS_CONFIRM_REQUIRED', '更新 AGENTS.md 前必须显式确认备份并同步', 400);
+  }
+
+  const normalizedMappings = [];
+  for (const [rawKey, rawStage] of Object.entries(statusMappings)) {
+    const key = String(rawKey ?? '').trim();
+    const stage = String(rawStage ?? '').trim();
+    if (!key || key.length > 120 || /[\x00-\x1f\x7f]/.test(key)) {
+      throw appError('REPAIR_INPUT_INVALID', `台账状态名无效：${rawKey}`, 400);
+    }
+    if (!MAPPABLE_STAGE_IDS.has(stage)) {
+      throw appError('REPAIR_INPUT_INVALID', `无效的目标阶段：${stage}`, 400);
+    }
+    normalizedMappings.push([key, stage]);
+  }
+
+  const stamp = (typeof now === 'function' ? now() : (now ?? new Date().toISOString())).replace(/[:.]/g, '-');
+  const actions = [];
+  const backups = [];
+  let changed = false;
+  let migration = null;
+
+  if (migrate) {
+    migration = await migrateWorkspace(root, { dryRun: false, now });
+    if (migration.changed) {
+      changed = true;
+      actions.push(...migration.actions);
+      if (migration.backup) backups.push(migration.backup);
+    }
+  }
+
+  if (normalizedMappings.length > 0 || (syncAgentsMd && confirmAgentsMd)) {
+    await withWorkspaceLock(root, WORKSPACE_LOCK_FILES.context, async () => {
+      if (normalizedMappings.length > 0) {
+        const contextRes = await readSafeFile(root, 'CONTEXT.md', 'CONTEXT.md');
+        const roles = contextRes.status === 'ok' ? readRoles(contextRes.text) : [];
+        const configRes = await readSafeFile(root, '_shared/recruit-board.config.json', '_shared/recruit-board.config.json');
+        let rawConfig = { schemaVersion: SCHEMA_VERSION, statusStages: {}, roleAliases: {} };
+        if (configRes.status === 'ok') {
+          readConfig(configRes.text, roles);
+          rawConfig = JSON.parse(configRes.text.replace(/^\uFEFF/, ''));
+        } else if (configRes.status !== 'missing') {
+          throw appError(configRes.code ?? 'CONFIG_UNSAFE', configRes.message ?? '兼容配置无法读取', 422);
+        }
+
+        const nextStatusStages = { ...(rawConfig.statusStages ?? {}) };
+        const existingLower = new Map(Object.keys(nextStatusStages).map(k => [k.trim().toLowerCase(), k]));
+        let mappingChanged = false;
+        for (const [key, stage] of normalizedMappings) {
+          const lower = key.toLowerCase();
+          const prevKey = existingLower.get(lower);
+          if (prevKey && nextStatusStages[prevKey] === stage) continue;
+          if (prevKey && prevKey !== key) delete nextStatusStages[prevKey];
+          nextStatusStages[key] = stage;
+          existingLower.set(lower, key);
+          mappingChanged = true;
+        }
+
+        if (mappingChanged) {
+          const nextConfig = {
+            schemaVersion: SCHEMA_VERSION,
+            ...rawConfig,
+            statusStages: nextStatusStages,
+            roleAliases: rawConfig.roleAliases ?? {}
+          };
+          const nextText = `${JSON.stringify(nextConfig, null, 2)}\n`;
+          readConfig(nextText, roles);
+
+          const sharedDir = await ensureSafeDirectory(root, ['_shared']);
+          const configPath = path.join(sharedDir, 'recruit-board.config.json');
+          if (configRes.status === 'ok') {
+            const backupRel = await writeBackupBytes(root, 'recruit-board-config-repair', 'json', configRes.bytes, stamp);
+            backups.push(backupRel);
+          }
+          await writeAtomicFile(configPath, Buffer.from(nextText, 'utf8'), {
+            mode: configRes.status === 'ok' ? (configRes.info.mode & 0o777) : 0o644,
+            tempPrefix: '.recruit-board-config-repair'
+          });
+          changed = true;
+          actions.push('map_ledger_statuses');
+        }
+      }
+
+      if (syncAgentsMd && confirmAgentsMd) {
+        const templateText = await readAgentsTemplateText(root);
+        const agentsRes = await readSafeFile(root, 'AGENTS.md', 'AGENTS.md');
+        if (agentsRes.status !== 'ok' && agentsRes.status !== 'missing') {
+          throw appError(agentsRes.code ?? 'AGENTS_UNSAFE', agentsRes.message ?? 'AGENTS.md 无法读取', 422);
+        }
+        if (agentsRes.status === 'missing' || agentsRes.text !== templateText) {
+          if (agentsRes.status === 'ok') {
+            const backupRel = await writeBackupBytes(root, 'AGENTS-repair', 'md', agentsRes.bytes, stamp);
+            backups.push(backupRel);
+          }
+          const agentsPath = agentsRes.status === 'ok' ? agentsRes.file : path.join(root, 'AGENTS.md');
+          const nextBytes = agentsRes.status === 'ok' ? agentsRes.encode(templateText) : Buffer.from(templateText, 'utf8');
+          await writeAtomicFile(agentsPath, nextBytes, {
+            mode: agentsRes.status === 'ok' ? (agentsRes.info.mode & 0o777) : 0o644,
+            tempPrefix: '.AGENTS-repair'
+          });
+          changed = true;
+          actions.push('sync_agents_md');
+        }
+      }
+    }, {
+      lockedCode: 'ROLE_LOCKED',
+      lockedMessage: '工作区配置正在写入或仍有写入锁，请确认后重试'
+    });
+  }
+
+  const health = await getWorkspaceHealth(root);
+  return {
+    changed,
+    actions,
+    backups,
+    migration,
+    health
+  };
+}
+
 function parseFlags(args, allowed, booleanFlags = []) {
   const flags = {};
   for (let i = 0; i < args.length; i++) {
@@ -719,9 +936,6 @@ function parseFlags(args, allowed, booleanFlags = []) {
   return flags;
 }
 
-/**
- * @param {string[]} argv
- */
 export async function workspaceCLI(argv) {
   const [command, ...rest] = argv;
   if (command === 'validate') {

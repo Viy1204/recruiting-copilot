@@ -911,6 +911,41 @@ details[open] > summary .chevron { transform: rotate(180deg); }
   *, *::before, *::after { transition: none !important; animation: none !important; }
   button:active, a:active, summary:active { transform: none !important; }
 }
+.workspace-repair-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; margin: 0 0 18px; padding: 14px 16px; border: 1px solid color-mix(in oklab, var(--warn) 38%, var(--border)); border-radius: var(--r-md); background: var(--warn-soft); }
+.workspace-repair-banner-copy { min-width: 0; flex: 1 1 240px; }
+.workspace-repair-banner-copy strong { display: block; color: var(--fg); font-size: var(--fs-body); font-weight: 600; }
+.workspace-repair-banner-copy p { margin-top: 3px; font-size: var(--fs-meta); }
+.handoff-bar { margin: 12px 0 14px; padding: 14px 16px; border: 1px solid color-mix(in oklab, var(--accent) 34%, var(--border)); border-radius: var(--r-md); background: var(--accent-soft); }
+.handoff-bar-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; }
+.handoff-bar-copy { min-width: 0; flex: 1 1 220px; }
+.handoff-bar-title { display: block; color: var(--fg); font-size: var(--fs-body); font-weight: 600; }
+.handoff-bar-meta { margin-top: 3px; color: var(--muted); font-size: var(--fs-caption); }
+.handoff-bar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.handoff-copy-status { margin-top: 8px; font-size: var(--fs-caption); color: var(--success); }
+.handoff-copy-status[data-state="error"] { color: var(--danger); }
+.handoff-prompt-preview { margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--surface); color: var(--fg); font: var(--fs-caption)/1.55 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow-y: auto; }
+.workspace-repair-panel { display: grid; gap: 14px; }
+.repair-summary-card { padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--r-sm); background: var(--subtle); }
+.repair-summary-card[data-state="ok"] { border-color: color-mix(in oklab, var(--success) 35%, var(--border)); background: var(--success-soft); }
+.repair-summary-card[data-state="warning"] { border-color: color-mix(in oklab, var(--warn) 38%, var(--border)); background: var(--warn-soft); }
+.repair-summary-card[data-state="error"] { border-color: color-mix(in oklab, var(--danger) 38%, var(--border)); background: var(--danger-soft); }
+.repair-summary-card strong { display: block; font-size: var(--fs-body); }
+.repair-summary-card p { margin-top: 4px; font-size: var(--fs-caption); }
+.repair-status-message { padding: 10px 12px; border-radius: var(--r-xs); background: var(--success-soft); color: var(--success); font-size: var(--fs-meta); }
+.repair-status-message[data-state="error"] { background: var(--danger-soft); color: var(--danger); }
+.repair-backup-note { font-size: var(--fs-caption); }
+.repair-form { display: grid; gap: 14px; }
+.repair-section { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); }
+.repair-section h3 { font-size: var(--fs-body); }
+.repair-preview-list { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: var(--fs-meta); }
+.repair-status-mapping-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.repair-mapping-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.repair-mapping-label { font-size: var(--fs-meta); font-weight: 500; }
+.repair-mapping-select { min-width: 140px; min-height: 36px; padding: 6px 10px; border: 1px solid var(--border); border-radius: var(--r-xs); background: var(--surface); }
+.repair-checkbox { display: flex; align-items: flex-start; gap: 8px; font-size: var(--fs-meta); cursor: pointer; }
+.repair-checkbox input { margin-top: 3px; }
+.repair-error-text { color: var(--danger); font-size: var(--fs-meta); }
+.repair-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 @media (forced-colors: active) {
   .sync-status::before, .source-dot { background: CanvasText; }
   .stage-button[aria-expanded="true"], .segmented-control button[aria-pressed="true"], .role-tabs button[aria-pressed="true"], .results-filters button[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -4px; }
