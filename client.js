@@ -16,6 +16,7 @@ window.__ModuleLoader__.load({
 			liepin: { width: 1440, height: 1149 }
 		};
 		const DEFAULT_VIEWPORT = FIXED_VIEWPORT.boss;
+		const OFFLINE_NOTICE = "面板后端连接已断开，正在尝试重连…";
 
 		const EMPTY_HINT = {
 			boss: "用 boss-cli 同一用户数据目录和调试端口，登录态通用",
@@ -61,7 +62,8 @@ window.__ModuleLoader__.load({
 			".rcp-empty-icon{font-size:30px;line-height:1}",
 			".rcp-empty-title{font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary,#eee)}",
 			".rcp-cta{border:1px solid transparent;background:var(--dsw-alias-button-primary-fill,var(--dsw-alias-brand-primary,#4176e6));color:var(--dsw-alias-label-primary-foreground,#fff);border-radius:8px;padding:6px 14px;font-size:12px;cursor:pointer}",
-			".rcp-cta:hover{background:var(--dsw-alias-button-primary-hover,#2f4c8f)}",
+			".rcp-cta:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover,#2f4c8f)}",
+			".rcp-cta:disabled{opacity:.45;cursor:not-allowed}",
 			".rcp-foot{flex:none;display:flex;align-items:center;gap:8px;padding:3px 8px;border-top:1px solid var(--dsw-alias-border-l1,#26262b);font-size:10px;color:var(--dsw-alias-label-tertiary,#8a8a93);font-family:var(--ds-font-family-code,ui-monospace,monospace)}",
 			".rcp-resizer{position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:2}",
 			".rcp-pill{position:fixed;right:0;top:40%;z-index:60;display:flex;align-items:center;gap:6px;padding:10px 10px 10px 12px;border:1px solid var(--dsw-alias-border-l2,#333);border-right:0;border-radius:12px 0 0 12px;background:var(--dsw-alias-bg-layer-1,#1b1b1f);color:var(--dsw-alias-label-secondary,#b8b8c0);cursor:pointer;font-size:12px;box-shadow:var(--dsw-shadow-lv2,0 4px 12px rgba(0,0,0,.2))}"
@@ -155,6 +157,8 @@ window.__ModuleLoader__.load({
 		function BrowserPanel() {
 			const [state, setState] = react.useState(null);
 			const [notice, setNotice] = react.useState(null);
+			const [backendOffline, setBackendOffline] = react.useState(false);
+			const [launchPending, setLaunchPending] = react.useState(false);
 			const [activeSource, setActiveSource] = react.useState("boss");
 			const [collapsed, setCollapsed] = react.useState(readStoredCollapsed);
 			const [mode, setMode] = react.useState("side");
@@ -180,10 +184,25 @@ window.__ModuleLoader__.load({
 			}, []);
 			const imeRef = react.useRef(null);
 			const dragging = react.useRef(false);
+			const offlineRef = react.useRef(false);
+			const launchPendingRef = react.useRef(false);
+			const launchTimerRef = react.useRef(null);
+			const mountedRef = react.useRef(true);
 			const sourceRef = react.useRef(activeSource);
 			sourceRef.current = activeSource;
 			const queueRef = react.useRef(null);
 			if (queueRef.current === null) queueRef.current = makeInputQueue(() => sourceRef.current);
+
+			react.useEffect(() => {
+				mountedRef.current = true;
+				return () => {
+					mountedRef.current = false;
+					if (launchTimerRef.current !== null) {
+						clearTimeout(launchTimerRef.current);
+						launchTimerRef.current = null;
+					}
+				};
+			}, []);
 
 			const control = react.useCallback((action, payload) => {
 				return fetch(`${BASE}/control?source=${encodeURIComponent(sourceRef.current)}`, {
@@ -191,19 +210,68 @@ window.__ModuleLoader__.load({
 					headers: { "content-type": "application/json" },
 					body: JSON.stringify(Object.assign({ action }, payload ?? {}))
 				})
-					.then((r) => r.json())
-					.catch(() => ({ ok: false }));
+					.then(async (r) => {
+						let data = null;
+						try {
+							data = await r.json();
+						} catch {
+							data = null;
+						}
+						if (data && typeof data === "object") {
+							if (!r.ok && data.ok !== false) {
+								return Object.assign({}, data, { ok: false, error: data.error || `操作失败（HTTP ${r.status}）` });
+							}
+							if (data.ok === false && !data.error) {
+								return Object.assign({}, data, { error: r.ok ? "操作失败" : `操作失败（HTTP ${r.status}）` });
+							}
+							return data;
+						}
+						return { ok: false, error: r.ok ? "面板后端返回非 JSON 响应" : `操作失败（HTTP ${r.status}）` };
+					})
+					.catch((err) => ({ ok: false, error: err?.message ? `请求失败：${err.message}` : "请求失败：无法连接面板后端" }));
 			}, []);
+
+			const runControl = react.useCallback(async (action, payload) => {
+				const res = await control(action, payload);
+				if (mountedRef.current) {
+					if (!res?.ok) setNotice(res?.error || "操作失败");
+					else setNotice(null);
+				}
+				return res;
+			}, [control]);
 
 			react.useEffect(() => {
 				let alive = true;
+				const markOffline = () => {
+					if (!alive) return;
+					if (!offlineRef.current) {
+						offlineRef.current = true;
+						setBackendOffline(true);
+						setNotice(OFFLINE_NOTICE);
+					}
+				};
 				const loadState = () => {
 					fetch(`${BASE}/state.json`, { cache: "no-store" })
-						.then((r) => (r.ok ? r.json() : null))
-						.then((data) => {
-							if (alive && data) setState(data);
+						.then((r) => {
+							if (!r.ok) throw new Error(`HTTP ${r.status}`);
+							return r.json();
 						})
-						.catch(() => {});
+						.then((data) => {
+							if (!alive) return;
+							if (!data || typeof data !== "object") {
+								markOffline();
+								return;
+							}
+							setState(data);
+							if (offlineRef.current) {
+								offlineRef.current = false;
+								setBackendOffline(false);
+								setNotice((prev) => (prev === OFFLINE_NOTICE ? null : prev));
+							}
+						})
+						.catch(() => {
+							markOffline();
+						});
 				};
 				loadState();
 				const timer = setInterval(loadState, 1500);
@@ -244,9 +312,11 @@ window.__ModuleLoader__.load({
 			const active = sources.find((s) => s.name === activeSource) ?? sources[0];
 			const sourceName = active?.name ?? "boss";
 			const pages = active?.pages ?? [];
-			const connected = active?.connected === true;
+			const connected = !backendOffline && active?.connected === true;
 			const launching = active?.launching === true;
+			const launchBusy = launching || launchPending;
 			const viewport = active?.viewport ?? { width: 0, height: 0 };
+			const fitViewport = FIXED_VIEWPORT[sourceName] ?? DEFAULT_VIEWPORT;
 
 			react.useEffect(() => {
 				if (!addrDirty) setAddr(active?.targetUrl ?? "");
@@ -387,8 +457,27 @@ window.__ModuleLoader__.load({
 			const submitAddr = react.useCallback((e) => {
 				e.preventDefault();
 				setAddrDirty(false);
-				control("navigate", { url: addr });
-			}, [addr, control]);
+				runControl("navigate", { url: addr });
+			}, [addr, runControl]);
+
+			const handleLaunch = react.useCallback(async () => {
+				if (launchPendingRef.current || launching) return;
+				launchPendingRef.current = true;
+				setLaunchPending(true);
+				try {
+					const res = await runControl("launch");
+					if (res?.ok && mountedRef.current) {
+						if (launchTimerRef.current !== null) clearTimeout(launchTimerRef.current);
+						launchTimerRef.current = setTimeout(() => {
+							launchTimerRef.current = null;
+							if (mountedRef.current) setStreamKey((k) => k + 1);
+						}, 1500);
+					}
+				} finally {
+					launchPendingRef.current = false;
+					if (mountedRef.current) setLaunchPending(false);
+				}
+			}, [launching, runControl]);
 
 			if (collapsed) {
 				return h("div", {
@@ -404,9 +493,9 @@ window.__ModuleLoader__.load({
 			const head = h("div", { className: "rcp-head" },
 				h("span", { className: "rcp-dot", "data-ok": String(connected) }),
 				h("span", { className: "rcp-title", title: active?.targetTitle ?? sourceName }, active?.targetTitle || sourceName),
-				btn("←", "后退", () => control("back"), { disabled: !connected }),
-				btn("→", "前进", () => control("forward"), { disabled: !connected }),
-				btn("⟳", "刷新", () => control("reload"), { disabled: !connected }),
+				btn("←", "后退", () => runControl("back"), { disabled: !connected }),
+				btn("→", "前进", () => runControl("forward"), { disabled: !connected }),
+				btn("⟳", "刷新", () => runControl("reload"), { disabled: !connected }),
 				h("form", { className: "rcp-spacer", style: { display: "flex" }, onSubmit: submitAddr },
 					h("input", {
 						className: "rcp-addr",
@@ -418,9 +507,9 @@ window.__ModuleLoader__.load({
 						onBlur: () => setAddrDirty(false)
 					})
 				),
-				btn("＋", "新标签页", () => control("new-tab"), { disabled: !connected }),
+				btn("＋", "新标签页", () => runControl("new-tab"), { disabled: !connected }),
 				btn(interactive ? "🖱" : "🔒", interactive ? "可操作（点画面直接操作浏览器）" : "只读（点击不再传给浏览器）", () => setInteractive((v) => !v), { "data-on": String(interactive) }),
-				btn("贴合", "贴合：页面视口固定 958×1149（截得全）；关掉则显示浏览器真实窗口画面", () => setFit((v) => !v), { "data-on": String(fit) }),
+				btn("贴合", `贴合：页面视口固定 ${fitViewport.width}×${fitViewport.height}（截得全）；关掉则显示浏览器真实窗口画面`, () => setFit((v) => !v), { "data-on": String(fit) }),
 				btn(mode === "max" ? "⇲" : "⇱", mode === "max" ? "还原为右侧面板" : "放大到整屏", () => setMode((m) => (m === "max" ? "side" : "max"))),
 				btn("—", "折叠", () => setCollapsed(true))
 			);
@@ -439,13 +528,13 @@ window.__ModuleLoader__.load({
 					className: "rcp-page",
 					"data-active": String(p.id === active?.targetId),
 					title: p.url,
-					onClick: () => control("set-target", { pageId: p.id })
+					onClick: () => runControl("set-target", { pageId: p.id })
 				},
 					h("span", null, p.title || p.url || "untitled"),
 					h("span", {
 						className: "rcp-x",
 						title: "关闭标签",
-						onClick: (e) => { e.stopPropagation(); control("close-tab", { pageId: p.id }); }
+						onClick: (e) => { e.stopPropagation(); runControl("close-tab", { pageId: p.id }); }
 					}, "×")
 				))
 			);
@@ -470,11 +559,12 @@ window.__ModuleLoader__.load({
 					})
 					: h("div", { className: "rcp-empty" },
 						h("span", { className: "rcp-empty-icon" }, "🌐"),
-						h("span", { className: "rcp-empty-title" }, launching ? "正在启动浏览器…" : "浏览器未运行"),
+						h("span", { className: "rcp-empty-title" }, launchBusy ? "正在启动浏览器…" : "浏览器未运行"),
 						h("button", {
 							className: "rcp-cta",
-							onClick: () => control("launch").then(() => setTimeout(() => setStreamKey((k) => k + 1), 1500))
-						}, launching ? "启动中…" : "在这里启动浏览器"),
+							disabled: launchBusy,
+							onClick: handleLaunch
+						}, launchBusy ? "启动中…" : "在这里启动浏览器"),
 						h("span", { style: { opacity: .7 } }, EMPTY_HINT[sourceName] ?? EMPTY_HINT.boss),
 						active?.error ? h("span", { style: { color: "var(--dsw-alias-state-error-primary,#f2574b)" } }, String(active.error)) : null
 					),
@@ -503,7 +593,7 @@ window.__ModuleLoader__.load({
 						`⏳ ${active.busy.command}`)
 					: null,
 				h("span", { className: "rcp-spacer" }),
-				h("span", { className: "rcp-x", title: "把真实浏览器窗口唤到前台", onClick: () => control("activate") }, "唤起窗口")
+				h("span", { className: "rcp-x", title: "把真实浏览器窗口唤到前台", onClick: () => runControl("activate") }, "唤起窗口")
 			);
 
 			return h("div", {
@@ -535,10 +625,7 @@ window.__ModuleLoader__.load({
 							"button",
 							{
 								className: "rcp-btn",
-								onClick: async () => {
-									const res = await control("clear-risk");
-									if (!res?.ok && res?.error) setNotice(res.error);
-								}
+								onClick: () => runControl("clear-risk")
 							},
 							"我已处理完，解除"
 						)
