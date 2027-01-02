@@ -63,7 +63,7 @@ async function page(t, { decisions = [], decisionReceipt = false, configure = ()
     assert.ok(Object.hasOwn(payloads, url.pathname), url.pathname);
     return Response.json(payloads[url.pathname]);
   };
-  const executable = script.replace(/^import .* from '\/model\.mjs';\r?\n/, 'const { candidateStatus, candidateSubject, validateContext, ROLE_SCOPES, RUN_LABELS, searchCandidates, selectRoles, selectTask, STAGES, STEP_LABELS } = window.__model;\n').replace(/^import .* from '\/live\.mjs';\r?\n/m, 'const createSnapshotController = window.__controller;\n').replace(/^import \{([^}]+)\} from '\/vendor\/ui-sdk-core\/index\.js';\r?\n/m, 'const {$1} = window.__uiSdkCore;\n');
+  const executable = script.replace(/^import \{([^}]+)\} from '\/model\.mjs';\r?\n/, 'const {$1} = window.__model;\n').replace(/^import .* from '\/live\.mjs';\r?\n/m, 'const createSnapshotController = window.__controller;\n').replace(/^import \{([^}]+)\} from '\/vendor\/ui-sdk-core\/index\.js';\r?\n/m, 'const {$1} = window.__uiSdkCore;\n');
   w.eval(`(() => {${executable}\n})();`);
   t.after(() => { w.dispatchEvent(new w.Event('pagehide')); w.close(); assert.deepEqual(errors, []); });
   await settle();

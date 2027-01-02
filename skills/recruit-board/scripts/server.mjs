@@ -3,8 +3,8 @@ import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { assertRunId } from '../model.mjs';
-import { MAX_FILE_BYTES, readSnapshot, resolveWorkspace, workspaceKeyForRoot } from './reader.mjs';
+import { assertRunId, escapeCsvCell, filterCandidates, LEDGER_COLUMNS, parseCSV, ROLE_SCOPES, searchCandidates, selectRoles, STAGES } from '../model.mjs';
+import { insideWorkspace, MAX_FILE_BYTES, readSnapshot, readSource, resolveWorkspace, workspaceKeyForRoot } from './reader.mjs';
 import { readCandidateDetail, readCandidateDocument } from './records.mjs';
 import { readRoleInfo, setRoleStatus, setRoleAlias } from './roles.mjs';
 import { listCandidateMaterials, setCandidateMaterials } from './materials.mjs';
@@ -65,6 +65,118 @@ async function readJsonRequest(request, fields = ['role', 'status', 'revision'],
   catch { throw Object.assign(new Error('请求正文不是有效 JSON'), { code: 'JSON_INVALID', status: 400 }); }
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== fields.length || Object.keys(value).some(key => !fields.includes(key))) throw Object.assign(new Error(`保存请求仅接受 ${fields.join('、')}`), { code: invalidCode, status: 400 });
   return value;
+}
+
+const EXPORT_PARAMS = Object.freeze(['query', 'scope', 'role', 'stage', 'rating', 'sourceRound', 'following']);
+const EXPORT_SCOPES = new Set(ROLE_SCOPES.map(scope => scope.id));
+const EXPORT_STAGES = new Set(['all', ...STAGES.map(stage => stage.id)]);
+const STAGE_LABELS = new Map(STAGES.map(stage => [stage.id, stage.label]));
+
+function sanitizeExportResumePath(root, value) {
+  const trimmed = String(value ?? '').trim();
+  if (!trimmed) return '';
+  let raw = trimmed;
+  const link = /^\[[^\]]*\]\((?:<([^<>]+)>|([^\r\n]+))\)$/.exec(raw);
+  if (link) raw = (link[1] ?? link[2]).trim();
+  else if (/^`[^`]+`$/.test(raw)) raw = raw.slice(1, -1).trim();
+  if (!raw || /[\x00-\x1f]/.test(raw) || raw.length > 4096 || /^[\\/]{2}/.test(raw)) return '';
+  if (/^[a-z][a-z\d+.-]*:/i.test(raw) && !(process.platform === 'win32' && /^[a-z]:[\\/]/i.test(raw))) return '';
+  if (process.platform !== 'win32' && path.win32.isAbsolute(raw) && !path.isAbsolute(raw)) return '';
+  const resolved = path.resolve(root, raw.replace(/[\\/]/g, path.sep));
+  if (!insideWorkspace(root, resolved)) return '';
+  return path.relative(root, resolved).replaceAll('\\', '/');
+}
+
+function parseExportParams(params) {
+  for (const key of params.keys()) {
+    if (!EXPORT_PARAMS.includes(key) || params.getAll(key).length !== 1) {
+      throw Object.assign(new Error('导出请求包含未知或重复参数'), { code: 'EXPORT_INPUT_INVALID', status: 400 });
+    }
+  }
+  const get = (key, max = 4096) => {
+    const value = params.get(key) ?? '';
+    if (value.length > max) throw Object.assign(new Error(`导出参数 ${key} 超出长度限制`), { code: 'EXPORT_INPUT_INVALID', status: 400 });
+    return value;
+  };
+  const scope = get('scope');
+  if (scope && !EXPORT_SCOPES.has(scope)) {
+    throw Object.assign(new Error('导出岗位范围无效'), { code: 'EXPORT_INPUT_INVALID', status: 400 });
+  }
+  const stage = get('stage');
+  if (stage && !EXPORT_STAGES.has(stage)) {
+    throw Object.assign(new Error('导出阶段参数无效'), { code: 'EXPORT_INPUT_INVALID', status: 400 });
+  }
+  const followingRaw = get('following', 32768);
+  let following = [];
+  if (followingRaw) {
+    try {
+      const parsed = JSON.parse(followingRaw);
+      if (!Array.isArray(parsed) || parsed.some(item => typeof item !== 'string')) throw new Error('invalid following');
+      following = parsed;
+    } catch {
+      throw Object.assign(new Error('导出关注岗位参数无效'), { code: 'EXPORT_INPUT_INVALID', status: 400 });
+    }
+  }
+  return {
+    query: get('query'),
+    scope,
+    role: get('role'),
+    stage,
+    rating: get('rating'),
+    sourceRound: get('sourceRound'),
+    following
+  };
+}
+
+async function buildExportCsv(root, snapshot, opts) {
+  const hasScopeFilter = Boolean(opts.scope || opts.role || opts.stage || opts.following.length);
+  let list;
+  if (hasScopeFilter) {
+    const view = selectRoles(snapshot, { scope: opts.scope || 'all', following: opts.following, role: opts.role });
+    list = view.candidates ?? [];
+    if (opts.stage && opts.stage !== 'all') list = list.filter(candidate => candidate.stage === opts.stage);
+    list = opts.query.trim()
+      ? (searchCandidates({ ...snapshot, candidates: list }, opts.query, { rating: opts.rating, sourceRound: opts.sourceRound }) ?? [])
+      : (filterCandidates(list, { rating: opts.rating, sourceRound: opts.sourceRound }) ?? []);
+  } else if (opts.query.trim()) {
+    list = searchCandidates(snapshot, opts.query, { rating: opts.rating, sourceRound: opts.sourceRound }) ?? [];
+  } else {
+    list = filterCandidates(snapshot.candidates, { rating: opts.rating, sourceRound: opts.sourceRound }) ?? [];
+  }
+  const ledgerExtra = new Map();
+  const ledger = await readSource(root, '02-sourcing/dedup-ledger.csv');
+  if (ledger.status === 'ok') {
+    try {
+      for (const cells of parseCSV(ledger.text)) {
+        const id = JSON.stringify([cells[1].trim(), cells[2].trim()]);
+        const entry = ledgerExtra.get(id) ?? { seq: [], resumePath: [] };
+        const seq = cells[0].trim();
+        if (seq && !entry.seq.includes(seq)) entry.seq.push(seq);
+        const resume = sanitizeExportResumePath(root, cells[7]);
+        if (resume && !entry.resumePath.includes(resume)) entry.resumePath.push(resume);
+        ledgerExtra.set(id, entry);
+      }
+    } catch {}
+  }
+  const header = [...LEDGER_COLUMNS, '归并岗位', '阶段'];
+  const rows = [header, ...list.map(candidate => {
+    const extra = ledgerExtra.get(candidate.id);
+    const statusText = candidate.rawStatus ?? candidate.statuses.join(' / ');
+    return [
+      extra?.seq.join('\n\n') ?? '',
+      candidate.name,
+      candidate.rawRole,
+      candidate.background ?? '',
+      candidate.rating ?? '',
+      statusText,
+      candidate.sourceRound ?? '',
+      extra?.resumePath.join('\n\n') ?? '',
+      candidate.notes ?? '',
+      candidate.role,
+      STAGE_LABELS.get(candidate.stage) ?? '未归类'
+    ];
+  })];
+  return '\uFEFF' + rows.map(row => row.map(escapeCsvCell).join(',')).join('\r\n') + '\r\n';
 }
 
 export async function createBoardServer({ workspace, now, read = readSnapshot }) {
@@ -198,6 +310,21 @@ export async function createBoardServer({ workspace, now, read = readSnapshot })
           const filename = path.basename(content.absolutePath);
           send(200, type, content.bytes, { 'Content-Disposition': `${disposition}; filename="document${path.extname(filename)}"; filename*=UTF-8''${encodeURIComponent(filename)}` });
         }
+      } catch (error) { send(error.status ?? 500, 'application/json; charset=utf-8', JSON.stringify(actionError(error))); }
+      return;
+    }
+    if (url.pathname === '/api/candidates/export.csv') {
+      let opts;
+      try { opts = parseExportParams(params); }
+      catch (error) { send(error.status ?? 400, 'application/json; charset=utf-8', JSON.stringify(actionError(error))); return; }
+      try {
+        const snapshot = await nextSnapshot();
+        if (snapshot.candidates === null) {
+          send(503, 'application/json; charset=utf-8', JSON.stringify({ error: { code: 'LEDGER_UNAVAILABLE', message: '候选台账尚未成功读取，暂时无法导出 CSV' } }));
+          return;
+        }
+        const csv = await buildExportCsv(root, snapshot, opts);
+        send(200, 'text/csv; charset=utf-8', csv, { 'Content-Disposition': `attachment; filename="candidates.csv"; filename*=UTF-8''${encodeURIComponent('candidates.csv')}` });
       } catch (error) { send(error.status ?? 500, 'application/json; charset=utf-8', JSON.stringify(actionError(error))); }
       return;
     }

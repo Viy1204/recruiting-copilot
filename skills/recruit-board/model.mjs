@@ -9,6 +9,7 @@ export const ROLE_SCOPES = Object.freeze([
 export const LEDGER_COLUMNS = Object.freeze([
   '序号', '姓名', '应聘岗位', '现职/背景', '评级', '状态', '来源轮次', '简历路径', '备注'
 ]);
+export const UNRATED_FILTER = '__unrated__';
 export const STAGES = Object.freeze([
   { id: 'screen', label: '待初筛', statuses: ['未初筛', '待初筛'] },
   { id: 'contact', label: '待沟通', statuses: ['初筛通过'] },
@@ -96,9 +97,16 @@ export function readCandidates(text, { statusStages = {}, roleAliases = {} } = {
     const name = cells[1].trim(), rawRole = cells[2].trim();
     const id = JSON.stringify([name, rawRole]);
     const group = grouped.get(id) ?? { id, name, rawRole, rows: [] };
-    group.rows.push({ rating: cells[4].trim(), rawStatus: cells[5].trim() });
+    group.rows.push({
+      background: cells[3].trim(),
+      rating: cells[4].trim(),
+      rawStatus: cells[5].trim(),
+      sourceRound: cells[6].trim(),
+      notes: cells[8].trim()
+    });
     grouped.set(id, group);
   }
+  const uniqueField = (rows, key) => [...new Set(rows.map(row => row[key]).filter(Boolean))].join('\n\n');
   const diagnostics = [], candidates = [], unknown = new Map(), canonicalKeys = new Map();
   let duplicates = 0, conflicts = 0, collisions = 0;
   for (const group of grouped.values()) {
@@ -116,7 +124,10 @@ export function readCandidates(text, { statusStages = {}, roleAliases = {} } = {
     if (!conflict && stage === 'unclassified' && !Object.hasOwn(statusStages, normalizeStatus(rawStatus))) unknown.set(rawStatus, (unknown.get(rawStatus) ?? 0) + 1);
     candidates.push({
       id: group.id, name: group.name, role, rawRole: group.rawRole, rating: ratings.length === 1 ? ratings[0] : null,
-      rawStatus, stage, conflict, statuses
+      rawStatus, stage, conflict, statuses,
+      background: uniqueField(group.rows, 'background'),
+      sourceRound: uniqueField(group.rows, 'sourceRound'),
+      notes: uniqueField(group.rows, 'notes')
     });
   }
   for (const count of canonicalKeys.values()) if (count > 1) collisions += count;
@@ -829,16 +840,61 @@ export function selectRole(snapshot, role = '') {
   };
 }
 
-/** @param {BoardSnapshot} snapshot @param {string} query @returns {Candidate[]|null} */
-export function searchCandidates(snapshot, query = '') {
+export function candidateSourceRounds(candidate) {
+  return [...new Set(String(candidate?.sourceRound ?? '').split(/\r?\n+/).map(part => part.trim()).filter(Boolean))];
+}
+
+export function candidateFacets(candidates) {
+  const ratings = new Set(), sourceRounds = new Set();
+  for (const candidate of candidates ?? []) {
+    const rating = String(candidate?.rating ?? '').trim();
+    if (rating) ratings.add(rating);
+    for (const round of candidateSourceRounds(candidate)) sourceRounds.add(round);
+  }
+  const sortText = (a, b) => a.localeCompare(b, 'zh-CN');
+  return { ratings: [...ratings].sort(sortText), sourceRounds: [...sourceRounds].sort(sortText) };
+}
+
+export function filterCandidates(candidates, { rating = '', sourceRound = '' } = {}) {
+  if (candidates === null) return null;
+  const wantRating = String(rating ?? '').trim();
+  const wantRound = String(sourceRound ?? '').trim();
+  if (!wantRating && !wantRound) return [...candidates];
+  return candidates.filter(candidate => {
+    if (wantRating) {
+      const value = String(candidate?.rating ?? '').trim();
+      if (wantRating === UNRATED_FILTER ? value !== '' : value !== wantRating) return false;
+    }
+    if (wantRound && !candidateSourceRounds(candidate).includes(wantRound)) return false;
+    return true;
+  });
+}
+
+export function escapeCsvCell(value) {
+  let text = String(value ?? '');
+  if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+  if (/[",\r\n]/.test(text)) return `"${text.replaceAll('"', '""')}"`;
+  return text;
+}
+
+/** @param {BoardSnapshot} snapshot @param {string} query @param {{rating?:string, sourceRound?:string}} filters @returns {Candidate[]|null} */
+export function searchCandidates(snapshot, query = '', filters = {}) {
   if (snapshot.candidates === null) return null;
-  const normalize = value => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+  const normalize = value => String(value ?? '').normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
   const search = normalize(query);
-  if (!search) return [];
-  const matches = /** @type {Candidate[][]} */ ([[], [], []]);
-  for (const candidate of snapshot.candidates) {
+  const hasFilters = Boolean(String(filters?.rating ?? '').trim() || String(filters?.sourceRound ?? '').trim());
+  if (!search && !hasFilters) return [];
+  const base = hasFilters ? filterCandidates(snapshot.candidates, filters) : snapshot.candidates;
+  if (!search) return [...base];
+  const matches = /** @type {Candidate[][]} */ ([[], [], [], []]);
+  for (const candidate of base) {
     const name = normalize(candidate.name);
-    if (name.includes(search)) matches[name === search ? 0 : name.startsWith(search) ? 1 : 2].push(candidate);
+    if (name.includes(search)) {
+      matches[name === search ? 0 : name.startsWith(search) ? 1 : 2].push(candidate);
+      continue;
+    }
+    const fields = [candidate.role, candidate.rawRole, candidate.background, candidate.sourceRound, candidate.notes];
+    if (fields.some(field => normalize(field).includes(search))) matches[3].push(candidate);
   }
   return matches.flat();
 }

@@ -62,13 +62,13 @@
           <div class="workbench-heading">
             <div class="workbench-heading-copy"><h1 id="workbench-heading" tabindex="-1">招聘工作台</h1><p id="workbench-subtitle" class="workbench-subtitle">先看需要你关注的事</p></div>
             <div class="workbench-search candidate-search-card">
-              <label class="sr-only" for="candidate-query">按姓名搜索人选</label>
+              <label class="sr-only" for="candidate-query">搜索人选（姓名、岗位、现职/背景、来源轮次或备注）</label>
               <div class="candidate-search-input">
                 <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-                <input id="candidate-query" class="search-input" type="search" placeholder="按姓名搜索人选" autocomplete="off" aria-describedby="candidate-search-hint" aria-controls="candidate-search-results">
+                <input id="candidate-query" class="search-input" type="search" placeholder="搜索姓名、岗位、背景、轮次或备注" autocomplete="off" aria-describedby="candidate-search-hint" aria-controls="candidate-search-results">
                 <button id="clear-candidate-search" class="text-button" type="button" hidden>清空</button>
               </div>
-              <p id="candidate-search-hint" class="muted">全部岗位、全部阶段，含历史岗位</p>
+              <p id="candidate-search-hint" class="muted">支持姓名、岗位、现职/背景、来源轮次与备注，含历史岗位</p>
             </div>
           </div>
           <div id="alerts" class="system-alert" role="status" aria-live="polite" hidden></div>
@@ -143,11 +143,20 @@
           <button id="candidate-apply-updates" class="text-button" type="button">显示更新</button>
         </div>
         <section id="candidate-search-results" class="board-group-body" aria-label="人选搜索结果" hidden>
-          <p id="candidate-search-status" class="candidate-search-status" role="status" aria-live="polite" aria-atomic="true"></p>
+          <div class="candidate-search-bar">
+            <p id="candidate-search-status" class="candidate-search-status" role="status" aria-live="polite" aria-atomic="true"></p>
+            <div class="candidate-facet-bar" role="group" aria-label="搜索结果筛选与导出">
+              <label class="facet-field"><span>评级</span><select id="search-rating-filter" aria-label="按评级筛选搜索结果"><option value="">全部评级</option><option value="__unrated__">未评级</option></select></label>
+              <label class="facet-field"><span>来源轮次</span><select id="search-source-filter" aria-label="按来源轮次筛选搜索结果"><option value="">全部来源轮次</option></select></label>
+              <button id="clear-search-facets" class="text-button" type="button" hidden>重置筛选</button>
+              <button id="export-search-csv" class="text-button export-csv-button" type="button">导出 CSV</button>
+            </div>
+          </div>
+          <p id="search-export-status" class="export-status" role="status" aria-live="polite" hidden></p>
           <p id="candidate-search-stale" class="candidate-search-stale" hidden></p>
           <div id="candidate-search-content">
             <div class="candidate-table-heading" aria-hidden="true"><span>人选</span><span>岗位</span><span>阶段 / 原状态</span><span>最近进展</span><span>评级</span><span></span></div>
-            <ul id="candidate-search-list" class="candidate-list" aria-label="按姓名匹配的人选"></ul>
+            <ul id="candidate-search-list" class="candidate-list" aria-label="搜索匹配的人选"></ul>
             <button id="show-more-candidates" class="text-button" type="button" aria-controls="candidate-search-list" hidden>显示更多</button>
           </div>
         </section>
@@ -211,11 +220,17 @@
         <details id="candidate-stages" class="panel-disclosure" open>
           <summary class="panel-summary"><h3 class="heading-label"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>候选阶段 <span id="candidate-total-summary" class="panel-summary-meta">· — 条</span></span></h3><svg class="chevron" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m7 10 5 5 5-5"/></svg></summary>
           <div class="stages-content">
-            <div class="stage-toolbar"><p id="stage-scope" class="stage-scope">当前范围：正在读取</p><button id="show-all-stage-candidates" class="text-button" type="button" aria-pressed="true" aria-controls="candidate-detail">全部阶段</button></div>
+            <div class="stage-toolbar"><p id="stage-scope" class="stage-scope">当前范围：正在读取</p><div class="stage-toolbar-actions"><button id="show-all-stage-candidates" class="text-button" type="button" aria-pressed="true" aria-controls="candidate-detail">全部阶段</button><button id="export-stage-csv" class="text-button export-csv-button" type="button">导出 CSV</button></div></div>
+            <p id="stage-export-status" class="export-status" role="status" aria-live="polite" hidden></p>
             <div id="stages" class="stage-grid" role="group" aria-label="候选人阶段，选择后展开名单"></div>
             <div id="candidate-notes" class="candidate-notes"></div>
             <div id="candidate-detail" class="candidate-detail" role="region" aria-labelledby="detail-title" hidden>
               <div class="detail-heading"><h4><span id="detail-title" tabindex="-1"></span><span id="detail-count" class="muted"></span></h4><button id="collapse-stage" type="button" aria-label="收起候选人名单">收起名单</button></div>
+              <div id="stage-facet-bar" class="candidate-facet-bar stage-facet-bar" role="group" aria-label="阶段名单筛选">
+                <label class="facet-field"><span>评级</span><select id="stage-rating-filter" aria-label="按评级筛选阶段人选"><option value="">全部评级</option><option value="__unrated__">未评级</option></select></label>
+                <label class="facet-field"><span>来源轮次</span><select id="stage-source-filter" aria-label="按来源轮次筛选阶段人选"><option value="">全部来源轮次</option></select></label>
+                <button id="clear-stage-facets" class="text-button" type="button" hidden>重置筛选</button>
+              </div>
               <div class="candidate-table-heading" aria-hidden="true"><span>人选</span><span>岗位</span><span>阶段 / 原状态</span><span>最近进展</span><span>评级</span><span></span></div>
               <ul id="candidate-list" class="candidate-list" aria-label="当前范围的人选"></ul>
               <button id="show-more-stage-candidates" class="text-button" type="button" aria-controls="candidate-list" hidden>显示更多人选</button>
