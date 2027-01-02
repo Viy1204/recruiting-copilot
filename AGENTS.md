@@ -30,6 +30,12 @@
 node .claude/skills/verify/scripts/verify-offline.mjs check
 ```
 
+代码检查与格式化使用 Biome（已在 `lefthook.yml` 的 `pre-commit` 钩子中联动 `scripts/check-repo-guardrails.mjs` 与 `scripts/check-comments.mjs` 自动校验；`verification/formal/coverage.json` 跟踪的文件已排除自动格式化以防触发哈希漂移）：
+
+- `npm run lint`：运行 Biome 静态检查。
+- `npm run format`：使用 Biome 自动格式化代码（2 空格缩进）。
+- `npm run format:check`：校验格式漂移（不写入文件）。
+
 提交前检查全套结果。只有 Node 和 shell 两部分都通过才可报全量通过，`node-check` 仅是子集。临时例外必须有人工批准、原因和到期日。
 
 改动形式化覆盖的源码时，按[对应子系统](docs/verification/state-machines.md)复核模型、合同和突变，禁止只刷新摘要来消除漂移。

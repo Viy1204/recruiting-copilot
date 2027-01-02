@@ -6,7 +6,10 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
+const repoRoot = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../../..',
+);
 const boardScripts = path.join(repoRoot, 'skills', 'recruit-board', 'scripts');
 
 function usage() {
@@ -79,8 +82,9 @@ async function stopServer(pid) {
   }
   const deadline = Date.now() + 3000;
   while (pidAlive(pid)) {
-    if (Date.now() >= deadline) throw new Error(`server did not stop (pid ${pid})`);
-    await new Promise(resolve => setTimeout(resolve, 100));
+    if (Date.now() >= deadline)
+      throw new Error(`server did not stop (pid ${pid})`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
   return true;
 }
@@ -90,8 +94,12 @@ async function runSeed(workspace) {
   await fs.mkdir(path.join(root, '02-sourcing'), { recursive: true });
   await fs.mkdir(path.join(root, '03-interview'), { recursive: true });
   await fs.mkdir(path.join(root, 'runtime', 'resumes'), { recursive: true });
-  await fs.mkdir(path.join(root, 'runtime', 'recruit-board', 'runs'), { recursive: true });
-  await fs.mkdir(path.join(root, 'runtime', 'recruit-board', 'decisions'), { recursive: true });
+  await fs.mkdir(path.join(root, 'runtime', 'recruit-board', 'runs'), {
+    recursive: true,
+  });
+  await fs.mkdir(path.join(root, 'runtime', 'recruit-board', 'decisions'), {
+    recursive: true,
+  });
 
   await fs.writeFile(
     path.join(root, 'CONTEXT.md'),
@@ -149,18 +157,44 @@ async function runSeed(workspace) {
   const runScript = path.join(boardScripts, 'progress.mjs');
   const start = spawnSync(
     process.execPath,
-    [runScript, 'start', '--workspace', root, '--run', 'verify-run-001', '--workflow', 'daily', '--trigger', 'manual'],
+    [
+      runScript,
+      'start',
+      '--workspace',
+      root,
+      '--run',
+      'verify-run-001',
+      '--workflow',
+      'daily',
+      '--trigger',
+      'manual',
+    ],
     { encoding: 'utf8' },
   );
-  if (start.status !== 0) throw new Error(`progress start failed: ${start.stderr || start.stdout}`);
+  if (start.status !== 0)
+    throw new Error(`progress start failed: ${start.stderr || start.stdout}`);
   const startedRun = JSON.parse(start.stdout);
   for (const step of startedRun.steps) {
     const skipped = spawnSync(
       process.execPath,
-      [runScript, 'skip', '--workspace', root, '--run', 'verify-run-001', '--step', step.id, '--reason', '合成验证种子步骤'],
+      [
+        runScript,
+        'skip',
+        '--workspace',
+        root,
+        '--run',
+        'verify-run-001',
+        '--step',
+        step.id,
+        '--reason',
+        '合成验证种子步骤',
+      ],
       { encoding: 'utf8' },
     );
-    if (skipped.status !== 0) throw new Error(`progress skip ${step.id} failed: ${skipped.stderr || skipped.stdout}`);
+    if (skipped.status !== 0)
+      throw new Error(
+        `progress skip ${step.id} failed: ${skipped.stderr || skipped.stdout}`,
+      );
   }
 
   const done = spawnSync(
@@ -168,7 +202,8 @@ async function runSeed(workspace) {
     [runScript, 'complete', '--workspace', root, '--run', 'verify-run-001'],
     { encoding: 'utf8' },
   );
-  if (done.status !== 0) throw new Error(`progress complete failed: ${done.stderr || done.stdout}`);
+  if (done.status !== 0)
+    throw new Error(`progress complete failed: ${done.stderr || done.stdout}`);
 
   const decScript = path.join(boardScripts, 'decisions.mjs');
   const regPayload = JSON.stringify({
@@ -187,12 +222,25 @@ async function runSeed(workspace) {
     [decScript, 'register', '--workspace', root, '--input', regPayload],
     { encoding: 'utf8' },
   );
-  if (reg.status !== 0) throw new Error(`decisions register failed: ${reg.stderr || reg.stdout}`);
+  if (reg.status !== 0)
+    throw new Error(`decisions register failed: ${reg.stderr || reg.stdout}`);
   const seededDecisionId = JSON.parse(reg.stdout).item.id;
 
   const canonical = await fs.realpath(root);
   const workspaceKey = createHash('sha256').update(canonical).digest('hex');
-  console.log(JSON.stringify({ ok: true, workspace: canonical, workspaceKey, seededRunId: 'verify-run-001', seededDecisionId }, null, 2));
+  console.log(
+    JSON.stringify(
+      {
+        ok: true,
+        workspace: canonical,
+        workspaceKey,
+        seededRunId: 'verify-run-001',
+        seededDecisionId,
+      },
+      null,
+      2,
+    ),
+  );
 }
 
 async function runLaunch(workspace, stateFile, requestedPort) {
@@ -203,7 +251,13 @@ async function runLaunch(workspace, stateFile, requestedPort) {
   const logHandle = await fs.open(logFile, 'w');
   const child = spawn(
     process.execPath,
-    [path.join(boardScripts, 'server.mjs'), '--workspace', root, '--port', String(port)],
+    [
+      path.join(boardScripts, 'server.mjs'),
+      '--workspace',
+      root,
+      '--port',
+      String(port),
+    ],
     {
       cwd: repoRoot,
       detached: true,
@@ -226,8 +280,7 @@ async function runLaunch(workspace, stateFile, requestedPort) {
         health = await res.json();
         break;
       }
-    } catch {
-    }
+    } catch {}
     await new Promise((r) => setTimeout(r, 150));
   }
   if (!health) {
@@ -256,38 +309,55 @@ async function runDoctor(stateFile) {
   const state = await readState(stateFile);
   const alive = pidAlive(state.pid);
   if (!alive) {
-    console.log(JSON.stringify({ ok: false, reason: 'process-dead', pid: state.pid }));
+    console.log(
+      JSON.stringify({ ok: false, reason: 'process-dead', pid: state.pid }),
+    );
     process.exit(1);
   }
   const healthRes = await fetch(`http://127.0.0.1:${state.port}/api/health`);
   const health = await healthRes.json();
   const htmlRes = await fetch(state.url);
   const html = await htmlRes.text();
-  const ok = healthRes.ok
-    && health.service === 'recruiting-board'
-    && health.workspaceKey === state.workspaceKey
-    && Array.isArray(health.capabilities)
-    && health.capabilities.includes('web-decisions')
-    && htmlRes.ok
-    && html.includes('招聘工作台');
-  console.log(JSON.stringify({
-    ok,
-    pid: state.pid,
-    port: state.port,
-    workspaceKeyMatch: health.workspaceKey === state.workspaceKey,
-    capabilities: health.capabilities,
-    htmlStatus: htmlRes.status,
-  }, null, 2));
+  const ok =
+    healthRes.ok &&
+    health.service === 'recruiting-board' &&
+    health.workspaceKey === state.workspaceKey &&
+    Array.isArray(health.capabilities) &&
+    health.capabilities.includes('web-decisions') &&
+    htmlRes.ok &&
+    html.includes('招聘工作台');
+  console.log(
+    JSON.stringify(
+      {
+        ok,
+        pid: state.pid,
+        port: state.port,
+        workspaceKeyMatch: health.workspaceKey === state.workspaceKey,
+        capabilities: health.capabilities,
+        htmlStatus: htmlRes.status,
+      },
+      null,
+      2,
+    ),
+  );
   if (!ok) process.exit(1);
 }
 
-async function runHttp(stateFile, reqPath, method = 'GET', bodyText = null, useCsrf = false, outFile = null) {
+async function runHttp(
+  stateFile,
+  reqPath,
+  method = 'GET',
+  bodyText = null,
+  useCsrf = false,
+  outFile = null,
+) {
   const state = await readState(stateFile);
   const origin = `http://127.0.0.1:${state.port}`;
   const headers = { Origin: origin, Referer: state.url };
   if (useCsrf) {
     const sessRes = await fetch(`${origin}/api/session`, { headers });
-    if (!sessRes.ok) throw new Error(`GET /api/session failed: ${sessRes.status}`);
+    if (!sessRes.ok)
+      throw new Error(`GET /api/session failed: ${sessRes.status}`);
     const { csrfToken } = await sessRes.json();
     headers['X-CSRF-Token'] = csrfToken;
   }
@@ -300,7 +370,9 @@ async function runHttp(stateFile, reqPath, method = 'GET', bodyText = null, useC
   const res = await fetch(target, init);
   const text = await res.text();
   let parsed = null;
-  try { parsed = JSON.parse(text); } catch { }
+  try {
+    parsed = JSON.parse(text);
+  } catch {}
   const result = {
     status: res.status,
     ok: res.ok,
@@ -316,18 +388,39 @@ async function runHttp(stateFile, reqPath, method = 'GET', bodyText = null, useC
 }
 
 async function runCli(workspace, scriptName, args) {
-  const allowed = new Set(['actions', 'connect', 'decisions', 'events', 'import-history', 'materials', 'progress', 'roles']);
+  const allowed = new Set([
+    'actions',
+    'connect',
+    'decisions',
+    'events',
+    'import-history',
+    'materials',
+    'progress',
+    'roles',
+  ]);
   const clean = scriptName.replace(/\.mjs$/, '');
-  if (!allowed.has(clean)) throw new Error(`Unknown recruit-board CLI script: ${scriptName}`);
+  if (!allowed.has(clean))
+    throw new Error(`Unknown recruit-board CLI script: ${scriptName}`);
   const scriptPath = path.join(boardScripts, `${clean}.mjs`);
-  const fullArgs = args.includes('--workspace') ? args : [...args, '--workspace', path.resolve(workspace)];
-  const res = spawnSync(process.execPath, [scriptPath, ...fullArgs], { cwd: repoRoot, encoding: 'utf8' });
-  console.log(JSON.stringify({
-    script: `${clean}.mjs`,
-    exitCode: res.status,
-    stdout: res.stdout.trim(),
-    stderr: res.stderr.trim(),
-  }, null, 2));
+  const fullArgs = args.includes('--workspace')
+    ? args
+    : [...args, '--workspace', path.resolve(workspace)];
+  const res = spawnSync(process.execPath, [scriptPath, ...fullArgs], {
+    cwd: repoRoot,
+    encoding: 'utf8',
+  });
+  console.log(
+    JSON.stringify(
+      {
+        script: `${clean}.mjs`,
+        exitCode: res.status,
+        stdout: res.stdout.trim(),
+        stderr: res.stderr.trim(),
+      },
+      null,
+      2,
+    ),
+  );
   process.exit(res.status ?? 1);
 }
 
@@ -341,7 +434,13 @@ async function runCleanup(stateFile, removeWorkspace) {
     await fs.rm(state.workspace, { recursive: true, force: true });
     workspaceRemoved = true;
   }
-  console.log(JSON.stringify({ ok: true, pid: state.pid, stopped, workspaceRemoved }, null, 2));
+  console.log(
+    JSON.stringify(
+      { ok: true, pid: state.pid, stopped, workspaceRemoved },
+      null,
+      2,
+    ),
+  );
 }
 
 const [cmd, ...argv] = process.argv.slice(2);
@@ -360,7 +459,14 @@ try {
     await runDoctor(flags.state);
   } else if (cmd === 'http') {
     if (!flags.state || !flags.path) usage();
-    await runHttp(flags.state, flags.path, flags.method || 'GET', flags.body ?? null, Boolean(flags.csrf), flags.out ?? null);
+    await runHttp(
+      flags.state,
+      flags.path,
+      flags.method || 'GET',
+      flags.body ?? null,
+      Boolean(flags.csrf),
+      flags.out ?? null,
+    );
   } else if (cmd === 'cli') {
     if (!flags.workspace || rest.length === 0) usage();
     await runCli(flags.workspace, rest[0], rest.slice(1));

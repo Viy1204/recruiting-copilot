@@ -7,8 +7,19 @@ const labels = {
   cancelled: '本轮取消，记录已冻结',
 };
 export function state(v) {
-  if (v.sealed.ended && (v.sealed.status !== v.status || JSON.stringify(v.sealed.steps) !== JSON.stringify(v.steps))) return '已经结束的轮次又被改写';
-  if (v.status === 'completed' && [v.steps[1], v.steps[2]].some(value => !['completed', 'skipped'].includes(value))) return '仍有步骤未收尾，却已报告完成';
+  if (
+    v.sealed.ended &&
+    (v.sealed.status !== v.status ||
+      JSON.stringify(v.sealed.steps) !== JSON.stringify(v.steps))
+  )
+    return '已经结束的轮次又被改写';
+  if (
+    v.status === 'completed' &&
+    [v.steps[1], v.steps[2]].some(
+      (value) => !['completed', 'skipped'].includes(value),
+    )
+  )
+    return '仍有步骤未收尾，却已报告完成';
   return labels[v.status];
 }
 const labelsForStep = {
@@ -22,6 +33,7 @@ const labelsForStep = {
   CancelRun: '取消本轮并冻结记录',
   Done: '保持结束结果',
 };
-export const step = action => labelsForStep[action];
-export const group = v => ['completed', 'failed', 'cancelled'].includes(v.status) ? '已结束' : '处理中';
+export const step = (action) => labelsForStep[action];
+export const group = (v) =>
+  ['completed', 'failed', 'cancelled'].includes(v.status) ? '已结束' : '处理中';
 export const colors = { 已结束: 'teal', 处理中: 'blue' };

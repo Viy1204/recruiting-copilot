@@ -10,7 +10,7 @@ import {
   readRoles,
   readRoleTable,
   stageForStatus,
-  TERMINAL_STAGE_IDS
+  TERMINAL_STAGE_IDS,
 } from '../model.mjs';
 import { MAX_FILE_BYTES, resolveWorkspace } from './reader.mjs';
 import {
@@ -20,15 +20,22 @@ import {
   readSafeWorkspaceFile,
   withWorkspaceLock,
   WORKSPACE_LOCK_FILES,
-  writeAtomicFile
+  writeAtomicFile,
 } from './workspace-io.mjs';
 
-const CONTACTED_STAGES = new Set(['talking', 'decision', 'interview', 'offer', ...TERMINAL_STAGE_IDS]);
+const CONTACTED_STAGES = new Set([
+  'talking',
+  'decision',
+  'interview',
+  'offer',
+  ...TERMINAL_STAGE_IDS,
+]);
 
 const ledgerError = (code, message, status = 400, exitCode = 1) =>
   Object.assign(new Error(message), { code, status, exitCode });
 
-const normalizeName = value => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+const normalizeName = (value) =>
+  value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 
 function escapeCsvCell(value) {
   const str = String(value ?? '');
@@ -37,23 +44,34 @@ function escapeCsvCell(value) {
 }
 
 export function serializeCSV(header, rows, { bom = true, eol = '\r\n' } = {}) {
-  const lines = [header, ...rows].map(row => row.map(escapeCsvCell).join(','));
+  const lines = [header, ...rows].map((row) =>
+    row.map(escapeCsvCell).join(','),
+  );
   return `${bom ? '\uFEFF' : ''}${lines.join(eol)}${eol}`;
 }
 
 function detectCsvFormat(bytes, text) {
-  const bom = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  const bom =
+    bytes.length >= 3 &&
+    bytes[0] === 0xef &&
+    bytes[1] === 0xbb &&
+    bytes[2] === 0xbf;
   const firstNewline = text.indexOf('\n');
-  const eol = firstNewline > 0 && text[firstNewline - 1] === '\r'
-    ? '\r\n'
-    : firstNewline >= 0
-      ? '\n'
-      : '\r\n';
+  const eol =
+    firstNewline > 0 && text[firstNewline - 1] === '\r'
+      ? '\r\n'
+      : firstNewline >= 0
+        ? '\n'
+        : '\r\n';
   return { bom, eol };
 }
 
 const decodeText = (bytes, label = '文件') =>
-  decodeTextWithMeta(bytes, { label, code: 'LEDGER_ENCODING_INVALID', status: 422 }).text;
+  decodeTextWithMeta(bytes, {
+    label,
+    code: 'LEDGER_ENCODING_INVALID',
+    status: 422,
+  }).text;
 
 const decodeUTF8 = (bytes, label = '台账文件') =>
   decodeUTF8Strict(bytes, { label, code: 'LEDGER_CSV_INVALID', status: 422 });
@@ -65,28 +83,47 @@ async function resolveSafeWorkspace(workspace) {
   try {
     return await resolveWorkspace(workspace);
   } catch {
-    throw ledgerError('LEDGER_WORKSPACE_INVALID', '工作区必须是存在的目录', 400);
+    throw ledgerError(
+      'LEDGER_WORKSPACE_INVALID',
+      '工作区必须是存在的目录',
+      400,
+    );
   }
 }
 
 const ensureSafeDirectory = (root, parts, create = false) =>
-  ensureWorkspaceDirectory(root, parts, { create, code: 'WORKSPACE_PATH_UNSAFE', status: 422 });
+  ensureWorkspaceDirectory(root, parts, {
+    create,
+    code: 'WORKSPACE_PATH_UNSAFE',
+    status: 422,
+  });
 
 async function readSafeFile(root, dirParts, filename) {
   const relativePath = [...dirParts, filename].join('/');
-  const res = await readSafeWorkspaceFile(root, relativePath, { label: filename });
+  const res = await readSafeWorkspaceFile(root, relativePath, {
+    label: filename,
+  });
   if (res.status === 'missing') return null;
-  if (res.status === 'ok') return { file: res.file, info: res.info, bytes: res.bytes };
+  if (res.status === 'ok')
+    return { file: res.file, info: res.info, bytes: res.bytes };
   if (res.code === 'FILE_TOO_LARGE') {
     throw ledgerError('LEDGER_FILE_TOO_LARGE', '文件超过读取大小上限', 422);
   }
-  throw ledgerError('WORKSPACE_PATH_UNSAFE', res.message ?? '目标文件必须是工作区内的普通文件且不得为符号链接', 422);
+  throw ledgerError(
+    'WORKSPACE_PATH_UNSAFE',
+    res.message ?? '目标文件必须是工作区内的普通文件且不得为符号链接',
+    422,
+  );
 }
 
 async function loadRoleIndex(root, { requireContext = true } = {}) {
   const contextEntry = await readSafeFile(root, [], 'CONTEXT.md');
   if (!contextEntry && requireContext) {
-    throw ledgerError('CONTEXT_MISSING', '未找到 CONTEXT.md，无法解析在招岗位配置', 404);
+    throw ledgerError(
+      'CONTEXT_MISSING',
+      '未找到 CONTEXT.md，无法解析在招岗位配置',
+      404,
+    );
   }
   let table = null;
   let roles = [];
@@ -100,7 +137,11 @@ async function loadRoleIndex(root, { requireContext = true } = {}) {
     }
   }
 
-  const configEntry = await readSafeFile(root, ['_shared'], 'recruit-board.config.json');
+  const configEntry = await readSafeFile(
+    root,
+    ['_shared'],
+    'recruit-board.config.json',
+  );
   let config = { schemaVersion: 1, statusStages: {}, roleAliases: {} };
   if (configEntry) {
     const configText = decodeText(configEntry.bytes, '兼容配置');
@@ -123,7 +164,7 @@ async function loadRoleIndex(root, { requireContext = true } = {}) {
       roleId: row.roleId ?? null,
       canonicalRole: row.name,
       status: row.status,
-      priority: row.priority
+      priority: row.priority,
     };
     rolesByName.set(row.name, entry);
     if (row.roleId && !rolesById.has(row.roleId)) {
@@ -154,20 +195,23 @@ function resolveRole(query, roleIndex) {
   throw ledgerError(
     'LEDGER_ROLE_UNKNOWN',
     `未找到岗位「${trimmed}」，请使用 CONTEXT.md 中的 role_id、标准岗位名或已配置别名`,
-    400
+    400,
   );
 }
 
 function resolveRawRole(rawRole, roleIndex) {
   const trimmed = rawRole.trim();
   if (roleIndex.rolesByName.has(trimmed)) {
-    return { canonicalRole: trimmed, roleId: roleIndex.rolesByName.get(trimmed).roleId };
+    return {
+      canonicalRole: trimmed,
+      roleId: roleIndex.rolesByName.get(trimmed).roleId,
+    };
   }
   if (Object.hasOwn(roleIndex.config.roleAliases, trimmed)) {
     const targetName = roleIndex.config.roleAliases[trimmed];
     return {
       canonicalRole: targetName,
-      roleId: roleIndex.rolesByName.get(targetName)?.roleId ?? null
+      roleId: roleIndex.rolesByName.get(targetName)?.roleId ?? null,
     };
   }
   if (roleIndex.rolesById.has(trimmed)) {
@@ -177,10 +221,14 @@ function resolveRawRole(rawRole, roleIndex) {
   return { canonicalRole: trimmed, roleId: null };
 }
 
-const LEGACY_TERMINAL_PREFIX = /^(?:已排除|初筛不合适|已拒|已放弃|已归档|已结束|已入职|非本项目)(?:$|[-—–·\s（(])/;
+const LEGACY_TERMINAL_PREFIX =
+  /^(?:已排除|初筛不合适|已拒|已放弃|已归档|已结束|已入职|非本项目)(?:$|[-—–·\s（(])/;
 
 function isTerminalStatus(status, stage) {
-  return TERMINAL_STAGE_IDS.includes(stage) || (stage === 'unclassified' && LEGACY_TERMINAL_PREFIX.test(status));
+  return (
+    TERMINAL_STAGE_IDS.includes(stage) ||
+    (stage === 'unclassified' && LEGACY_TERMINAL_PREFIX.test(status))
+  );
 }
 
 function formatMatchRow(cells, rowNum, roleIndex) {
@@ -202,14 +250,21 @@ function formatMatchRow(cells, rowNum, roleIndex) {
     terminal: isTerminalStatus(status, stage),
     round: cells[6].trim(),
     resume: cells[7].trim(),
-    note: cells[8].trim()
+    note: cells[8].trim(),
   };
 }
 
 async function readLedgerRows(root) {
   const entry = await readSafeFile(root, ['02-sourcing'], 'dedup-ledger.csv');
   if (!entry) {
-    return { exists: false, file: null, originalBytes: null, bom: true, eol: '\r\n', rows: [] };
+    return {
+      exists: false,
+      file: null,
+      originalBytes: null,
+      bom: true,
+      eol: '\r\n',
+      rows: [],
+    };
   }
   const text = decodeUTF8(entry.bytes, '台账文件');
   const { bom, eol } = detectCsvFormat(entry.bytes, text);
@@ -226,7 +281,7 @@ async function readLedgerRows(root) {
     originalBytes: entry.bytes,
     bom,
     eol,
-    rows
+    rows,
   };
 }
 
@@ -235,23 +290,29 @@ export async function listStatuses(workspace) {
   const { config } = await loadRoleIndex(root, { requireContext: false });
   const statusStages = config.statusStages;
   return {
-    statuses: CANONICAL_LEDGER_STATUSES.map(status => {
+    statuses: CANONICAL_LEDGER_STATUSES.map((status) => {
       const stage = stageForStatus(status, statusStages);
       return {
         status,
         stage,
-        terminal: TERMINAL_STAGE_IDS.includes(stage)
+        terminal: TERMINAL_STAGE_IDS.includes(stage),
       };
-    })
+    }),
   };
 }
 
 export async function lookupCandidates({ workspace, name, role } = {}) {
   const root = await resolveSafeWorkspace(workspace);
-  const nameQuery = typeof name === 'string' && name.trim() ? name.trim() : null;
-  const roleQuery = typeof role === 'string' && role.trim() ? role.trim() : null;
+  const nameQuery =
+    typeof name === 'string' && name.trim() ? name.trim() : null;
+  const roleQuery =
+    typeof role === 'string' && role.trim() ? role.trim() : null;
   if (!nameQuery && !roleQuery) {
-    throw ledgerError('LEDGER_INPUT_INVALID', 'lookup 必须至少提供 --name 或 --role', 400);
+    throw ledgerError(
+      'LEDGER_INPUT_INVALID',
+      'lookup 必须至少提供 --name 或 --role',
+      400,
+    );
   }
 
   const roleIndex = await loadRoleIndex(root, { requireContext: true });
@@ -262,7 +323,8 @@ export async function lookupCandidates({ workspace, name, role } = {}) {
   const matches = [];
   for (let i = 0; i < rows.length; i++) {
     const item = formatMatchRow(rows[i], i + 2, roleIndex);
-    if (normalizedQuery && !normalizeName(item.name).includes(normalizedQuery)) continue;
+    if (normalizedQuery && !normalizeName(item.name).includes(normalizedQuery))
+      continue;
     if (targetRole && item.canonicalRole !== targetRole.canonicalRole) continue;
     matches.push(item);
   }
@@ -271,11 +333,13 @@ export async function lookupCandidates({ workspace, name, role } = {}) {
     query: {
       name: nameQuery,
       roleId: targetRole?.roleId ?? null,
-      canonicalRole: targetRole?.canonicalRole ?? null
+      canonicalRole: targetRole?.canonicalRole ?? null,
     },
     count: matches.length,
-    hasTerminalOrContacted: matches.some(item => item.terminal || CONTACTED_STAGES.has(item.stage)),
-    matches
+    hasTerminalOrContacted: matches.some(
+      (item) => item.terminal || CONTACTED_STAGES.has(item.stage),
+    ),
+    matches,
   };
 }
 
@@ -291,12 +355,16 @@ export async function upsertCandidate({
   note,
   replaceNote = false,
   forceUpdate = false,
-  dryRun = false
+  dryRun = false,
 } = {}) {
   const root = await resolveSafeWorkspace(workspace);
   const candidateName = typeof name === 'string' ? name.trim() : '';
   if (!candidateName) {
-    throw ledgerError('LEDGER_INPUT_INVALID', '必须提供非空候选人姓名 (--name)', 400);
+    throw ledgerError(
+      'LEDGER_INPUT_INVALID',
+      '必须提供非空候选人姓名 (--name)',
+      400,
+    );
   }
 
   const trimmedStatus = typeof status === 'string' ? status.trim() : '';
@@ -304,14 +372,15 @@ export async function upsertCandidate({
     throw ledgerError(
       'LEDGER_STATUS_INVALID',
       `无效状态「${trimmedStatus}」，请使用标准状态（${CANONICAL_LEDGER_STATUSES.join('、')}），细节请写入 --note`,
-      400
+      400,
     );
   }
 
   const roleIndex = await loadRoleIndex(root, { requireContext: true });
   const targetRole = resolveRole(role, roleIndex);
 
-  const optionalString = value => (value === undefined || value === null ? undefined : String(value).trim());
+  const optionalString = (value) =>
+    value === undefined || value === null ? undefined : String(value).trim();
   const nextBg = optionalString(bg);
   const nextRating = optionalString(rating);
   const nextRound = optionalString(round);
@@ -339,7 +408,7 @@ export async function upsertCandidate({
         'LEDGER_DUPLICATE_EXISTS',
         `台账中已存在 ${sameRoleMatches.length} 条「${candidateName} / ${targetRole.canonicalRole}」重复记录，请先人工核对合并`,
         409,
-        2
+        2,
       );
     }
 
@@ -359,7 +428,7 @@ export async function upsertCandidate({
           'LEDGER_TERMINAL_BLOCKED',
           `候选人「${candidateName}」当前处于终态「${previousStatus}」（阶段：${match.formatted.stage}），已阻止覆盖；如确需修改请传 --force-update`,
           409,
-          3
+          3,
         );
       }
 
@@ -378,24 +447,35 @@ export async function upsertCandidate({
         trimmedStatus,
         nextRound !== undefined ? nextRound : prev[6],
         nextResume !== undefined ? nextResume : prev[7],
-        mergedNote
+        mergedNote,
       ];
       targetRowNum = match.formatted.rowNum;
-      nextRows = ledger.rows.map((row, index) => (index === match.index ? nextRow : row));
+      nextRows = ledger.rows.map((row, index) =>
+        index === match.index ? nextRow : row,
+      );
     } else {
       action = 'insert';
       if (!nextBg) {
-        throw ledgerError('LEDGER_INPUT_INVALID', '新增候选人必须提供 --bg（现职/背景）', 400);
+        throw ledgerError(
+          'LEDGER_INPUT_INVALID',
+          '新增候选人必须提供 --bg（现职/背景）',
+          400,
+        );
       }
       let maxSeq = 0;
       for (const row of ledger.rows) {
         const value = row[0].trim();
         if (!/^\d+$/.test(value)) continue;
         const parsedSeq = Number(value);
-        if (Number.isSafeInteger(parsedSeq) && parsedSeq > maxSeq) maxSeq = parsedSeq;
+        if (Number.isSafeInteger(parsedSeq) && parsedSeq > maxSeq)
+          maxSeq = parsedSeq;
       }
       if (maxSeq === Number.MAX_SAFE_INTEGER) {
-        throw ledgerError('LEDGER_SEQUENCE_EXHAUSTED', '台账序号已达到安全整数上限，无法自动分配新序号', 409);
+        throw ledgerError(
+          'LEDGER_SEQUENCE_EXHAUSTED',
+          '台账序号已达到安全整数上限，无法自动分配新序号',
+          409,
+        );
       }
       const seq = String(maxSeq + 1);
       nextRow = [
@@ -407,28 +487,47 @@ export async function upsertCandidate({
         trimmedStatus,
         nextRound ?? '',
         nextResume ?? '',
-        nextNote ?? ''
+        nextNote ?? '',
       ];
       targetRowNum = ledger.rows.length + 2;
       nextRows = [...ledger.rows, nextRow];
     }
 
-    const nextText = serializeCSV(LEDGER_COLUMNS, nextRows, { bom: ledger.bom, eol: ledger.eol });
+    const nextText = serializeCSV(LEDGER_COLUMNS, nextRows, {
+      bom: ledger.bom,
+      eol: ledger.eol,
+    });
     const nextBytes = Buffer.from(nextText, 'utf8');
     if (nextBytes.length > MAX_FILE_BYTES) {
-      throw ledgerError('LEDGER_FILE_TOO_LARGE', '写入后的台账超过文件大小上限', 422);
+      throw ledgerError(
+        'LEDGER_FILE_TOO_LARGE',
+        '写入后的台账超过文件大小上限',
+        422,
+      );
     }
 
     let verifiedRows;
     try {
       verifiedRows = parseCSV(nextText);
     } catch (error) {
-      throw ledgerError('LEDGER_CSV_VERIFY_FAILED', `写入前 CSV 校验失败：${error.message}`, 500);
+      throw ledgerError(
+        'LEDGER_CSV_VERIFY_FAILED',
+        `写入前 CSV 校验失败：${error.message}`,
+        500,
+      );
     }
-    const exactMatch = verifiedRows.length === nextRows.length &&
-      verifiedRows.every((row, i) => row.length === 9 && row.every((cell, j) => cell === nextRows[i][j]));
+    const exactMatch =
+      verifiedRows.length === nextRows.length &&
+      verifiedRows.every(
+        (row, i) =>
+          row.length === 9 && row.every((cell, j) => cell === nextRows[i][j]),
+      );
     if (!exactMatch) {
-      throw ledgerError('LEDGER_CSV_VERIFY_FAILED', '写入前 CSV 校验发现内容不一致，已中止写入', 500);
+      throw ledgerError(
+        'LEDGER_CSV_VERIFY_FAILED',
+        '写入前 CSV 校验发现内容不一致，已中止写入',
+        500,
+      );
     }
 
     const stage = stageForStatus(trimmedStatus, roleIndex.config.statusStages);
@@ -456,21 +555,28 @@ export async function upsertCandidate({
         status: nextRow[5],
         round: nextRow[6],
         resume: nextRow[7],
-        note: nextRow[8]
+        note: nextRow[8],
       },
       otherRoleMatches,
       backup: null,
-      totalRows: nextRows.length
+      totalRows: nextRows.length,
     };
 
     if (dryRun) return result;
 
     const sourcingDir = await ensureSafeDirectory(root, ['02-sourcing'], true);
-    const backupsDir = await ensureSafeDirectory(root, ['runtime', 'recruit-board', 'backups'], true);
+    const backupsDir = await ensureSafeDirectory(
+      root,
+      ['runtime', 'recruit-board', 'backups'],
+      true,
+    );
 
     if (ledger.originalBytes !== null) {
       const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-      const backupFile = path.join(backupsDir, `dedup-ledger-${stamp}-${randomUUID()}.csv`);
+      const backupFile = path.join(
+        backupsDir,
+        `dedup-ledger-${stamp}-${randomUUID()}.csv`,
+      );
       const backupHandle = await open(backupFile, 'wx');
       try {
         await backupHandle.writeFile(ledger.originalBytes);
@@ -484,7 +590,7 @@ export async function upsertCandidate({
     const targetFile = path.join(sourcingDir, 'dedup-ledger.csv');
     await writeAtomicFile(targetFile, nextBytes, {
       mode: ledger.mode ?? 0o600,
-      tempPrefix: '.dedup-ledger'
+      tempPrefix: '.dedup-ledger',
     });
 
     return result;
@@ -496,20 +602,31 @@ export async function upsertCandidate({
     lockedMessage: '台账正在写入或存在未释放的锁，请稍后重试',
     unsafeCode: 'WORKSPACE_PATH_UNSAFE',
     unsafeStatus: 422,
-    exitCode: 1
+    exitCode: 1,
   });
 }
 
 const VALUE_FLAGS = {
   statuses: ['workspace'],
   lookup: ['workspace', 'name', 'role', 'role-id'],
-  upsert: ['workspace', 'role', 'role-id', 'name', 'status', 'bg', 'rating', 'round', 'resume', 'note']
+  upsert: [
+    'workspace',
+    'role',
+    'role-id',
+    'name',
+    'status',
+    'bg',
+    'rating',
+    'round',
+    'resume',
+    'note',
+  ],
 };
 
 const BOOL_FLAGS = {
   statuses: [],
   lookup: [],
-  upsert: ['replace-note', 'force-update', 'dry-run']
+  upsert: ['replace-note', 'force-update', 'dry-run'],
 };
 
 function parseFlags(command, args) {
@@ -519,7 +636,7 @@ function parseFlags(command, args) {
     throw ledgerError(
       'LEDGER_INPUT_INVALID',
       '用法：ledger.mjs statuses|lookup|upsert --workspace <目录> [参数]',
-      400
+      400,
     );
   }
   const flags = {};
@@ -553,7 +670,11 @@ function parseFlags(command, args) {
     throw ledgerError('LEDGER_INPUT_INVALID', '必须显式指定 --workspace', 400);
   }
   if (flags.role !== undefined && flags['role-id'] !== undefined) {
-    throw ledgerError('LEDGER_INPUT_INVALID', '不能同时指定 --role 和 --role-id', 400);
+    throw ledgerError(
+      'LEDGER_INPUT_INVALID',
+      '不能同时指定 --role 和 --role-id',
+      400,
+    );
   }
   return flags;
 }
@@ -567,12 +688,27 @@ export async function ledgerCLI(argv) {
     return listStatuses(flags.workspace);
   }
   if (command === 'lookup') {
-    return lookupCandidates({ workspace: flags.workspace, name: flags.name, role });
+    return lookupCandidates({
+      workspace: flags.workspace,
+      name: flags.name,
+      role,
+    });
   }
   if (command === 'upsert') {
-    if (!role) throw ledgerError('LEDGER_INPUT_INVALID', 'upsert 必须指定 --role 或 --role-id', 400);
-    if (!flags.name) throw ledgerError('LEDGER_INPUT_INVALID', 'upsert 必须指定 --name', 400);
-    if (!flags.status) throw ledgerError('LEDGER_INPUT_INVALID', 'upsert 必须指定 --status', 400);
+    if (!role)
+      throw ledgerError(
+        'LEDGER_INPUT_INVALID',
+        'upsert 必须指定 --role 或 --role-id',
+        400,
+      );
+    if (!flags.name)
+      throw ledgerError('LEDGER_INPUT_INVALID', 'upsert 必须指定 --name', 400);
+    if (!flags.status)
+      throw ledgerError(
+        'LEDGER_INPUT_INVALID',
+        'upsert 必须指定 --status',
+        400,
+      );
     return upsertCandidate({
       workspace: flags.workspace,
       role,
@@ -585,10 +721,14 @@ export async function ledgerCLI(argv) {
       note: flags.note,
       replaceNote: Boolean(flags['replace-note']),
       forceUpdate: Boolean(flags['force-update']),
-      dryRun: Boolean(flags['dry-run'])
+      dryRun: Boolean(flags['dry-run']),
     });
   }
-  throw ledgerError('LEDGER_INPUT_INVALID', `未知子命令：${command ?? ''}`, 400);
+  throw ledgerError(
+    'LEDGER_INPUT_INVALID',
+    `未知子命令：${command ?? ''}`,
+    400,
+  );
 }
 
 function sanitizeErrorMessage(message, argv) {
@@ -597,7 +737,11 @@ function sanitizeErrorMessage(message, argv) {
   if (wsIndex >= 0 && argv[wsIndex + 1]) {
     const rawWs = argv[wsIndex + 1];
     const resolvedWs = path.resolve(rawWs);
-    for (const candidate of new Set([resolvedWs, rawWs, resolvedWs.replaceAll('\\', '/')])) {
+    for (const candidate of new Set([
+      resolvedWs,
+      rawWs,
+      resolvedWs.replaceAll('\\', '/'),
+    ])) {
       if (candidate) clean = clean.split(candidate).join('<workspace>');
     }
   }
@@ -606,17 +750,23 @@ function sanitizeErrorMessage(message, argv) {
 }
 
 function formatLedgerError(error, argv) {
-  const code = typeof error?.code === 'string' && /^[A-Z_]+$/.test(error.code)
-    ? error.code
-    : 'LEDGER_FAILED';
-  const knownDomain = Boolean(error?.status) || /^(LEDGER|CONTEXT|CONFIG|ROLE|WORKSPACE)_/.test(code);
+  const code =
+    typeof error?.code === 'string' && /^[A-Z_]+$/.test(error.code)
+      ? error.code
+      : 'LEDGER_FAILED';
+  const knownDomain =
+    Boolean(error?.status) ||
+    /^(LEDGER|CONTEXT|CONFIG|ROLE|WORKSPACE)_/.test(code);
   const message = knownDomain
     ? sanitizeErrorMessage(error.message, argv)
     : '台账操作失败，请检查工作区文件和参数';
   return { error: { code, message } };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
+) {
   const argv = process.argv.slice(2);
   try {
     const output = await ledgerCLI(argv);

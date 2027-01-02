@@ -1,10 +1,6 @@
 {
   "syncCommit": "c7ba748e12ba9cdf38737441a94bf3937ff58183",
-  "scratchCopies": [
-    "package.json",
-    "skills/recruit-board",
-    "lib"
-  ],
+  "scratchCopies": ["package.json", "skills/recruit-board", "lib"],
   "subsystems": {
     "runs": "coverage-runs.json",
     "decisions": "coverage-decisions.json",
