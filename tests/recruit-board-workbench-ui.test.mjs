@@ -40,7 +40,7 @@ function highlight(id, extra = {}) {
   };
 }
 
-async function page(t, { decisions = [], highlights = [], overviewStatus = 'ok', rows = [], pinned = false, nativeDialog = false, candidateActivity = [], deferOverview = false, preview = null, workbenchWidth = null } = {}) {
+async function page(t, { decisions = [], highlights = [], overviewStatus = 'ok', rows = [], pinned = false, nativeDialog = false, candidateActivity = [], deferOverview = false, preview = null, workbenchWidth = null, onFetch = null } = {}) {
   const run = model.createRun({ id: 'current', workflow: 'daily', now: earlier });
   const older = model.createRun({ id: 'older', workflow: 'resume-review', now: '2026-11-03T03:00:00.000Z' });
   const runs = new Map([[run.id, run], [older.id, older]]);
@@ -93,7 +93,9 @@ async function page(t, { decisions = [], highlights = [], overviewStatus = 'ok',
   ];
   w.fetch = async (resource, init = {}) => {
     const url = new URL(resource, w.location.href);
-    requests.push({ url, method: init.method ?? 'GET', headers: init.headers, body: init.body ? JSON.parse(init.body) : null });
+    const req = { url, method: init.method ?? 'GET', headers: init.headers, body: init.body ? JSON.parse(init.body) : null };
+    requests.push(req);
+    if (onFetch) { const custom = await onFetch(req, init); if (custom) return custom; }
     if (url.pathname === '/api/snapshot') return Response.json(snapshot);
     if (url.pathname === '/api/workspace/overview') { if (overviewGate) await overviewGate; return Response.json(overview); }
     if (url.pathname === '/api/candidates/detail') {
@@ -113,6 +115,12 @@ async function page(t, { decisions = [], highlights = [], overviewStatus = 'ok',
       if (payload.input.expectedRevision !== (target.revision ?? 1)) return Response.json({ error: { code: 'DECISION_REVISION_CONFLICT', message: '版本冲突' } }, { status: 409 });
       if (payload.operation === 'snooze') {
         target.state = 'snoozed'; target.effectiveState = 'snoozed'; target.snoozedUntil = payload.input.until; target.revision = (target.revision ?? 1) + 1;
+      } else if (payload.operation === 'reopen') {
+        if (target.actions?.some(a => ['running', 'uncertain'].includes(a.status))) return Response.json({ error: { code: 'DECISION_STATE_INVALID', message: '存在执行中或待核实动作' } }, { status: 409 });
+        target.state = 'open'; target.effectiveState = 'open'; target.snoozedUntil = null;
+        target.actions = (target.actions ?? []).map(a => ['pending', 'failed'].includes(a.status) ? { ...a, status: 'cancelled', updatedAt: now } : a);
+        target.followUp = { status: target.actions.length ? 'cancelled' : 'none' };
+        target.revision = (target.revision ?? 1) + 1;
       } else {
         assert.equal(payload.input.decision.scope, target.identity.scope);
         target.state = 'decided'; target.effectiveState = 'decided'; target.decision = { ...payload.input.decision, recordedAt: now };
@@ -122,7 +130,8 @@ async function page(t, { decisions = [], highlights = [], overviewStatus = 'ok',
       }
       overview.counts = { open: overview.decisions.filter(i => i.effectiveState === 'open').length, snoozed: overview.decisions.filter(i => i.effectiveState === 'snoozed').length, history: overview.decisions.filter(i => i.effectiveState === 'history_review').length, followUp: overview.decisions.filter(i => i.state === 'decided').length };
       overview.revision = String(Number(overview.revision) + 1);
-      return Response.json({ item: target, replayed: false, message: payload.operation === 'snooze' ? '事项已暂缓' : '已记录决定 · 待下一轮流程执行' });
+      const message = payload.operation === 'snooze' ? '事项已暂缓' : payload.operation === 'reopen' ? '事项已重新打开' : '已记录决定 · 待下一轮流程执行';
+      return Response.json({ item: target, replayed: false, appliedRevision: target.revision, message });
     }
     if (url.pathname === '/api/roles') return Response.json({ roles: snapshot.roles.filter(role => role.configured), allowedStatuses: ['在招', '已关闭', '暂停'], unconfiguredRoles: [{ name: '台账旧称' }], roleAliases: {}, contextRevision: 'b'.repeat(64), configRevision: 'c'.repeat(64) });
     if (url.pathname === '/api/session') return Response.json({ csrfToken: 'f'.repeat(64) });
@@ -1027,4 +1036,150 @@ test('总览将近期进展置于待你关注之前，全部事项支持展开�
   assert.equal(mixed.$('#workspace-all-decisions').getAttribute('aria-expanded'), 'false');
   assert.equal(mixed.$('[data-overview-filter="followUp"]').getAttribute('aria-pressed'), 'true');
   assert.equal(mixed.all('#workspace-decision-list [data-decision]').length, 1);
+});
+
+test('分拣保存立即进入 pending 并禁用控件与快捷键，完成后提供内联撤销并恢复焦点', async t => {
+  let releasePost = null;
+  const holdNextPost = () => new Promise(resolve => { releasePost = resolve; });
+  let gate = holdNextPost();
+  const p = await page(t, {
+    decisions: [decision('u-1'), decision('u-2')],
+    onFetch: async req => {
+      if (req.url.pathname === '/api/decisions' && req.method === 'POST' && gate) {
+        const currentGate = gate;
+        gate = null;
+        await currentGate;
+      }
+      return null;
+    }
+  });
+  p.$('#triage-inspector [data-preset="1"]').click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(p.$('#triage-status').hidden, false);
+  assert.equal(p.$('#triage-status').dataset.state, 'pending');
+  assert.match(p.$('#triage-status').textContent, /正在保存决定/);
+  assert.equal(p.$('#triage-inspector [data-preset="1"]').disabled, true);
+  assert.equal(p.$('#triage-inspector [data-preset="1"]').getAttribute('aria-busy'), 'true');
+  assert.equal(p.$('#triage-inspector [data-preset="2"]').disabled, true);
+  assert.equal(p.$('#triage-inspector .decision-composer-input').disabled, true);
+  assert.equal(p.$('#triage-inspector .decision-composer-form [type="submit"]').disabled, true);
+  assert.equal(p.$('#triage-inspector .decision-followup-toggle input').disabled, true);
+  assert.equal(p.$('#triage-inspector [data-action="snooze"]').disabled, true);
+
+  p.$('#workspace-decisions-heading').focus();
+  p.w.document.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true }));
+  p.w.document.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: '2', bubbles: true, cancelable: true }));
+  p.w.document.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 's', bubbles: true, cancelable: true }));
+  await settle();
+  assert.equal(p.requests.filter(r => r.url.pathname === '/api/decisions').length, 1);
+
+  releasePost();
+  await settle();
+  assert.equal(p.$('#triage-status').dataset.state, 'ok');
+  const undoBtn = p.$('#triage-status [data-action="undo"]');
+  assert.ok(undoBtn);
+  assert.equal(undoBtn.disabled, false);
+  assert.match(p.$('#triage-inspector').textContent, /核对事项 u-2/);
+
+  undoBtn.click();
+  await settle();
+  const reopenReq = p.requests.filter(r => r.url.pathname === '/api/decisions').at(-1);
+  assert.equal(reopenReq.body.operation, 'reopen');
+  assert.equal(reopenReq.body.input.id, 'u-1');
+  assert.equal(reopenReq.body.input.expectedRevision, 2);
+  assert.equal(p.overview.decisions.find(d => d.id === 'u-1').state, 'open');
+  assert.equal(p.$('#triage-status [data-action="undo"]'), null);
+  assert.equal(p.w.document.activeElement.dataset.triageRow, 'u-1');
+
+  p.w.document.dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 's', bubbles: true, cancelable: true }));
+  await settle();
+  assert.equal(p.overview.decisions.find(d => d.id === 'u-1').state, 'snoozed');
+  assert.ok(p.$('#triage-status [data-action="undo"]'));
+  p.$('#triage-status [data-action="undo"]').click();
+  await settle();
+  assert.equal(p.overview.decisions.find(d => d.id === 'u-1').state, 'open');
+});
+
+test('存在 running 或 uncertain 后续动作时隐藏并阻止撤销操作', async t => {
+  const p = await page(t, { decisions: [decision('f-1'), decision('f-2')] });
+  p.$('#triage-inspector [data-preset="1"]').click();
+  await settle();
+  assert.ok(p.$('#triage-status [data-action="undo"]'));
+  p.overview.decisions.find(d => d.id === 'f-1').actions = [{ id: 'followup-action', kind: 'external', label: '执行中动作', status: 'running', updatedAt: now }];
+  await p.refresh();
+  assert.equal(p.$('#triage-status [data-action="undo"]'), null);
+});
+
+test('批量暂缓展示进度并汇总部分失败，保留错误样式且不覆盖失败原因', async t => {
+  const items = [decision('b-1'), decision('b-2'), decision('b-3')];
+  let releaseFirst = null;
+  const firstGate = new Promise(resolve => { releaseFirst = resolve; });
+  const p = await page(t, {
+    decisions: items,
+    onFetch: async req => {
+      if (req.url.pathname === '/api/decisions' && req.body?.input?.id === 'b-1') {
+        await firstGate;
+        return Response.json({ error: { code: 'DECISION_REVISION_CONFLICT', message: '事项版本冲突，请重读' } }, { status: 409 });
+      }
+      return null;
+    }
+  });
+  const rows = p.all('#workspace-decision-list [data-triage-row]');
+  rows[0].focus();
+  rows[0].dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true, bubbles: true, cancelable: true }));
+  rows[1].dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true, bubbles: true, cancelable: true }));
+  await settle();
+  assert.equal(p.$('#triage-batch-bar').hidden, false);
+  p.$('#triage-batch-bar button').click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(p.$('#triage-batch-bar button').disabled, true);
+  assert.equal(p.$('#triage-batch-bar button').getAttribute('aria-busy'), 'true');
+  assert.match(p.$('#triage-batch-bar button').textContent, /0\/3/);
+  assert.equal(p.$('#triage-status').dataset.state, 'pending');
+
+  releaseFirst();
+  await settle();
+  assert.equal(p.$('#triage-status').dataset.state, 'error');
+  assert.match(p.$('#triage-status').textContent, /成功 2 项/);
+  assert.match(p.$('#triage-status').textContent, /失败 1 项/);
+  assert.match(p.$('#triage-status').textContent, /核对事项 b-1/);
+  assert.match(p.$('#triage-status').textContent, /事项版本冲突/);
+});
+
+test('CSRF 403 自动刷新一次 session 并重试成功，text/plain 错误直接展示明文而非 JSON 解析错误', async t => {
+  let tokenVersion = 0;
+  let rejectedOnce = false;
+  const p = await page(t, {
+    decisions: [decision('r-1'), decision('r-2')],
+    onFetch: async req => {
+      if (req.url.pathname === '/api/session') {
+        tokenVersion += 1;
+        return Response.json({ csrfToken: (tokenVersion === 1 ? 'a' : 'b').repeat(64) });
+      }
+      if (req.url.pathname === '/api/decisions' && req.body?.input?.id === 'r-1' && !rejectedOnce) {
+        rejectedOnce = true;
+        return Response.json({ error: { code: 'CSRF_REJECTED', message: '请从本机看板重新打开页面后再保存' } }, { status: 403 });
+      }
+      if (req.url.pathname === '/api/decisions' && req.body?.input?.id === 'r-2') {
+        return new Response('仅允许从本机看板访问', { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+      }
+      return null;
+    }
+  });
+  p.$('#triage-inspector [data-preset="1"]').click();
+  await settle();
+  assert.equal(tokenVersion, 2);
+  const decisionPosts = p.requests.filter(r => r.url.pathname === '/api/decisions' && r.body?.input?.id === 'r-1');
+  assert.equal(decisionPosts.length, 2);
+  assert.equal(decisionPosts[0].headers['X-CSRF-Token'], 'a'.repeat(64));
+  assert.equal(decisionPosts[1].headers['X-CSRF-Token'], 'b'.repeat(64));
+  assert.equal(p.$('#triage-status').dataset.state, 'ok');
+  assert.equal(p.overview.decisions.find(d => d.id === 'r-1').state, 'decided');
+
+  p.$('#triage-inspector [data-preset="2"]').click();
+  await settle();
+  assert.equal(p.$('#triage-status').dataset.state, 'error');
+  assert.equal(p.$('#triage-status').textContent, '仅允许从本机看板访问');
+  assert.doesNotMatch(p.$('#triage-status').textContent, /SyntaxError|JSON/);
+  assert.equal(p.$('#triage-inspector [data-preset="2"]').disabled, false);
 });

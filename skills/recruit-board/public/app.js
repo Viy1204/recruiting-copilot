@@ -18,7 +18,7 @@ let resultsRequest = 0;
 const freshResults = runId => ({ runId, open: true, filter: 'all', data: undefined, status: 'idle', error: null, requestedVersion: null, loadedVersion: null, updatedAt: null, expanded: new Set() });
 let resultsState = freshResults(null);
 const overviewState = { data: null, status: 'idle', error: '', stale: false, missing: false, readAt: null, pending: null, pendingRunId: null, filter: 'auto', previousFilter: 'auto' };
-const triageState = { activeId: null, expandedId: null, drafts: new Map(), status: '', statusError: false, submittingId: null, userCollapsed: false };
+const triageState = { activeId: null, expandedId: null, drafts: new Map(), status: '', statusState: 'ok', submittingId: null, submittingMode: null, batchProgress: null, undo: null, userCollapsed: false };
 let triageCleanups = [], triageInst = null, bypassOverviewFreeze = false, drawerLayerCleanup = null, pickerLayerCleanup = null, paletteLayerCleanup = null;
 const paletteState = { open: false, query: '', activeIndex: 0, results: [], composing: false, returnFocus: null };
 let paletteIndexCache = { snapshot: null, overview: null, items: [] };
@@ -348,13 +348,24 @@ function workspaceHeaders(headers = {}) {
 }
 
 async function jsonRequest(url, init = {}) {
-  if (workspaceBlocked) throw new Error('服务已指向其他工作区，请重新打开');
+  if (workspaceBlocked) throw Object.assign(new Error('服务已指向其他工作区，请重新打开'), { code: 'WORKSPACE_MISMATCH', status: 409 });
   const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(10000), ...init, headers: workspaceHeaders(init.headers) });
-  const data = await response.json();
-  if (!response.ok) {
-    if (data.error?.code === 'WORKSPACE_MISMATCH') blockWorkspace();
-    throw new Error(data.error?.message ?? '本地操作失败，请重试');
+  const contentType = response.headers.get('content-type') ?? '';
+  const isJson = /\bjson\b/i.test(contentType);
+  let data = null;
+  let plainText = '';
+  if (isJson) {
+    try { data = await response.json(); }
+    catch { throw Object.assign(new Error('服务返回了无效的 JSON 响应'), { code: 'INVALID_JSON', status: response.status }); }
+  } else {
+    plainText = (await response.text()).trim();
   }
+  if (!response.ok) {
+    if (data?.error?.code === 'WORKSPACE_MISMATCH') blockWorkspace();
+    const message = data?.error?.message || plainText || `本地操作失败（HTTP ${response.status}），请重试`;
+    throw Object.assign(new Error(message), { code: data?.error?.code ?? null, status: response.status });
+  }
+  if (!isJson) throw Object.assign(new Error(plainText || '服务返回了非 JSON 响应'), { code: 'NON_JSON_RESPONSE', status: response.status });
   return data;
 }
 
@@ -617,8 +628,28 @@ const triageListPrimitive = definePrimitive({
 });
 
 const getTriageDraft = id => { let d = triageState.drafts.get(id); if (!d) { d = { text: '', followUp: false }; triageState.drafts.set(id, d); } return d; };
-const ensureCsrfToken = async () => csrfToken ?? (csrfToken = (await jsonRequest('/api/session')).csrfToken);
+const ensureCsrfToken = async ({ force = false } = {}) => {
+  if (force) csrfToken = null;
+  if (!csrfToken) csrfToken = (await jsonRequest('/api/session')).csrfToken;
+  return csrfToken;
+};
 const rowForDecision = (root, id) => [...root.querySelectorAll('[data-decision]')].find(el => el.dataset.decision === id);
+
+async function postDecisionRequest(command) {
+  const body = JSON.stringify(command);
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const token = await ensureCsrfToken({ force: attempt > 0 });
+    try {
+      return await jsonRequest('/api/decisions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token }, body });
+    } catch (error) {
+      if (attempt === 0 && error.status === 403 && error.code === 'CSRF_REJECTED') {
+        csrfToken = null;
+        continue;
+      }
+      throw error;
+    }
+  }
+}
 
 function buildDecisionCommand(item, mode, payload = {}) {
   const requestId = globalThis.crypto?.randomUUID?.() ?? `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -631,49 +662,133 @@ function buildDecisionCommand(item, mode, payload = {}) {
   return { operation: 'decide', input: { ...base, decision: { text: decisionText, scope: item.identity.scope, authority: '看板确认' }, actions } };
 }
 
-function renderTriageStatus() { const el = byId('triage-status'); text(el, triageState.status); el.hidden = !triageState.status; el.dataset.state = triageState.statusError ? 'error' : 'ok'; }
+function canUndoDecision(undo) {
+  if (!undo) return false;
+  const current = overviewState.data?.decisions?.find(d => d.id === undo.id);
+  if (current) {
+    if (current.actions?.some(action => ['running', 'uncertain'].includes(action.status))) return false;
+    if (!['snoozed', 'decided', 'closed', 'cancelled', 'invalidated'].includes(current.state)) return false;
+  }
+  return true;
+}
 
-async function submitDecision(item, mode, payload = {}, { autoAdvance = true, refresh = true } = {}) {
-  if (triageState.submittingId || workspaceBlocked) return false;
-  triageState.submittingId = item.id;
+function syncTriageUI() {
+  renderTriageStatus();
+  if (!overviewState.data) return;
+  const groups = workspaceDecisionGroups(overviewState.data);
+  const group = overviewState.filter === 'auto' ? autoDecisionFilter(groups) : overviewState.filter;
+  renderTriageWorkbench(groups[group], group);
+}
+
+function renderTriageStatus() {
+  const el = byId('triage-status');
+  el.hidden = !triageState.status;
+  el.dataset.state = triageState.statusState;
+  if (!triageState.status) { el.replaceChildren(); return; }
+  const msg = node('span', 'triage-status-text', triageState.status);
+  if (triageState.statusState === 'ok' && canUndoDecision(triageState.undo)) {
+    const undoBtn = node('button', 'triage-undo-button', '撤销');
+    undoBtn.type = 'button'; undoBtn.dataset.action = 'undo';
+    undoBtn.disabled = Boolean(triageState.submittingId || triageState.batchProgress);
+    undoBtn.addEventListener('click', () => void undoLastDecision());
+    el.replaceChildren(msg, undoBtn);
+  } else el.replaceChildren(msg);
+}
+
+async function undoLastDecision() {
+  const undo = triageState.undo;
+  if (!undo || triageState.submittingId || triageState.batchProgress || workspaceBlocked) return false;
+  const current = overviewState.data?.decisions?.find(d => d.id === undo.id);
+  if (current?.actions?.some(action => ['running', 'uncertain'].includes(action.status))) {
+    triageState.undo = null; triageState.status = '存在执行中或待核实动作，无法撤销。'; triageState.statusState = 'error';
+    renderTriageStatus(); return false;
+  }
+  triageState.submittingId = undo.id; triageState.submittingMode = 'undo'; triageState.undo = null;
+  triageState.status = '正在撤销操作…'; triageState.statusState = 'pending';
+  syncTriageUI();
   try {
-    const token = await ensureCsrfToken();
-    const result = await jsonRequest('/api/decisions', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token }, body: JSON.stringify(buildDecisionCommand(item, mode, payload)) });
-    triageState.drafts.delete(item.id); triageState.status = result.message || '已记录决定 · 待下一轮流程执行'; triageState.statusError = false;
+    const requestId = globalThis.crypto?.randomUUID?.() ?? `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    const result = await postDecisionRequest({ operation: 'reopen', input: { id: undo.id, requestId, expectedRevision: undo.appliedRevision, reason: '看板撤销上次操作' } });
+    triageState.status = result.message || '事项已重新打开'; triageState.statusState = 'ok';
+    triageState.activeId = undo.id; triageState.expandedId = undo.id; triageState.userCollapsed = false;
+    if (!['all', 'auto', 'open'].includes(overviewState.filter)) setOverviewFilter('open');
+    bypassOverviewFreeze = true;
+    try { await overviewController.refresh({ invalidate: true }); } finally { bypassOverviewFreeze = false; }
+    const target = rowForDecision(byId('workspace-decision-list'), undo.id)?.querySelector('[data-triage-row]');
+    if (target) { triageInst?.api.roving.remember(undo.id); target.focus({ preventScroll: true }); }
+    return true;
+  } catch (error) {
+    triageState.status = error.message; triageState.statusState = 'error'; renderTriageStatus(); return false;
+  } finally {
+    triageState.submittingId = null; triageState.submittingMode = null; syncTriageUI();
+  }
+}
+
+async function submitDecision(item, mode, payload = {}, { autoAdvance = true, refresh = true, manageStatus = true, inBatch = false } = {}) {
+  if (triageState.submittingId || (!inBatch && triageState.batchProgress) || workspaceBlocked) return { ok: false, skipped: true };
+  triageState.submittingId = item.id; triageState.submittingMode = mode;
+  if (manageStatus) {
+    triageState.undo = null;
+    triageState.status = mode === 'snooze' ? '正在暂缓事项…' : '正在保存决定…';
+    triageState.statusState = 'pending';
+  }
+  syncTriageUI();
+  try {
+    const command = buildDecisionCommand(item, mode, payload);
+    const result = await postDecisionRequest(command);
+    triageState.drafts.delete(item.id);
+    if (manageStatus) {
+      triageState.status = result.message || '已记录决定 · 待下一轮流程执行'; triageState.statusState = 'ok';
+      const hasInFlight = result.item?.actions?.some(action => ['running', 'uncertain'].includes(action.status));
+      triageState.undo = ['decide', 'snooze'].includes(command.operation) && !hasInFlight
+        ? { id: item.id, title: item.title, appliedRevision: result.appliedRevision ?? result.item?.revision ?? ((item.revision ?? 1) + 1), operation: command.operation }
+        : null;
+    }
     if (autoAdvance) {
       const next = (overviewState.data?.decisions ?? []).find(d => d.id !== item.id && ['open', 'history_review'].includes(d.effectiveState));
       triageState.activeId = next?.id ?? item.id; triageState.expandedId = next?.id ?? null; triageState.userCollapsed = false;
     }
     if (refresh) { bypassOverviewFreeze = true; try { await overviewController.refresh({ invalidate: true }); } finally { bypassOverviewFreeze = false; } }
-    return true;
-  } catch (error) { triageState.status = error.message; triageState.statusError = true; renderTriageStatus(); return false; }
-  finally { triageState.submittingId = null; }
+    return { ok: true, result };
+  } catch (error) {
+    if (manageStatus) { triageState.status = error.message; triageState.statusState = 'error'; triageState.undo = null; renderTriageStatus(); }
+    return { ok: false, error };
+  } finally {
+    triageState.submittingId = null; triageState.submittingMode = null;
+    if (!inBatch) syncTriageUI();
+  }
 }
 
 function renderDecisionComposer(item) {
   const box = node('section', 'decision-composer'); box.setAttribute('aria-label', '快速拍板');
+  const busy = Boolean(triageState.submittingId || triageState.batchProgress);
+  const itemBusy = triageState.submittingId === item.id;
+  if (itemBusy) box.setAttribute('aria-busy', 'true');
   const inFlight = item.actions?.some(action => ['running', 'uncertain'].includes(action.status));
   if (!['open', 'snoozed', 'history_review'].includes(item.state) && (item.state !== 'decided' || inFlight)) {
     box.append(node('p', 'workspace-overview-caption', inFlight ? '存在执行中或待核实动作，请先核实后再修订。' : '当前状态已归档，无需在此操作。')); return box;
   }
+  const markBusy = (el, mode) => { if (itemBusy && triageState.submittingMode === mode) { el.setAttribute('aria-busy', 'true'); el.dataset.busy = 'true'; } };
   const [btn1, btn2] = [['1', '同意并登记待执行动作'], ['2', '仅记录结论（无外部动作）']].map(([k, label]) => {
+    const mode = k === '1' ? 'preset1' : 'preset2';
     const btn = node('button', 'decision-preset-button'); btn.type = 'button'; btn.dataset.preset = k; if (k === '2') btn.dataset.variant = 'secondary';
-    btn.append(node('kbd', '', k), node('span', '', label)); btn.addEventListener('click', () => void submitDecision(item, k === '1' ? 'preset1' : 'preset2')); return btn;
+    btn.disabled = busy; markBusy(btn, mode);
+    btn.append(node('kbd', '', k), node('span', '', label)); btn.addEventListener('click', () => void submitDecision(item, mode)); return btn;
   });
   if (['open', 'snoozed', 'history_review'].includes(item.state)) {
     const row = node('div', 'decision-preset-row'); row.append(btn1, btn2);
     box.append(node('p', 'composer-eyebrow', '在看板内直接拍板（快捷键 1 / 2 / S 或输入补充结论）'), row);
   }
   const draft = getTriageDraft(item.id), form = node('form', 'decision-composer-form'), input = node('input', 'search-input decision-composer-input');
-  input.type = 'text'; input.placeholder = '或输入补充要求（例如：先问清可出差频率再约一面）'; input.value = draft.text; input.setAttribute('aria-label', '自定义决定内容');
+  input.type = 'text'; input.placeholder = '或输入补充要求（例如：先问清可出差频率再约一面）'; input.value = draft.text; input.disabled = busy; input.setAttribute('aria-label', '自定义决定内容');
   input.addEventListener('input', () => { getTriageDraft(item.id).text = input.value; });
   const followLabel = node('label', 'decision-followup-toggle'), followCheck = node('input');
-  followCheck.type = 'checkbox'; followCheck.checked = draft.followUp; followCheck.addEventListener('change', () => { getTriageDraft(item.id).followUp = followCheck.checked; });
+  followCheck.type = 'checkbox'; followCheck.checked = draft.followUp; followCheck.disabled = busy; followCheck.addEventListener('change', () => { getTriageDraft(item.id).followUp = followCheck.checked; });
   followLabel.append(followCheck, node('span', '', '登记后续待执行动作（由下一轮流程核实执行）'));
-  const submit = node('button', 'primary-button', item.state === 'decided' ? '修订决定' : '记录决定'); submit.type = 'submit';
+  const submit = node('button', 'primary-button', item.state === 'decided' ? '修订决定' : '记录决定'); submit.type = 'submit'; submit.disabled = busy; markBusy(submit, 'custom');
   form.addEventListener('submit', event => { event.preventDefault(); const value = input.value.trim(); if (value) void submitDecision(item, 'custom', { text: value, actions: followCheck.checked ? [{ id: 'custom-followup', kind: 'external', label: value.slice(0, 120) }] : [] }); });
   form.append(input, submit);
-  if (['open', 'snoozed'].includes(item.state)) { const snooze = node('button', 'secondary-button', '暂缓至明日 (S)'); snooze.type = 'button'; snooze.dataset.action = 'snooze'; snooze.addEventListener('click', () => void submitDecision(item, 'snooze')); form.append(snooze); }
+  if (['open', 'snoozed'].includes(item.state)) { const snooze = node('button', 'secondary-button', '暂缓至明日 (S)'); snooze.type = 'button'; snooze.dataset.action = 'snooze'; snooze.disabled = busy; markBusy(snooze, 'snooze'); snooze.addEventListener('click', () => void submitDecision(item, 'snooze')); form.append(snooze); }
   form.append(followLabel);
   box.append(form, node('p', 'workspace-overview-caption decision-safety-note', '安全边界：点击后仅原子保存为本地「已决定」，外部平台动作保持「待执行」，不私自外发消息。'));
   return box;
@@ -827,7 +942,7 @@ function setOverviewFilter(nextFilter, { toggleAll = false } = {}) {
 function renderTriageInspector(item) {
   const inspector = byId('triage-inspector');
   if (isCompactTriage() || !item) { inspector.hidden = true; delete inspector.dataset.decision; delete inspector.dataset.signature; inspector.replaceChildren(); return; }
-  const signature = JSON.stringify([item, triageBrief(item), snapshot?.runs?.length ?? 0]);
+  const signature = JSON.stringify([item, triageBrief(item), snapshot?.runs?.length ?? 0, triageState.submittingId === item.id ? triageState.submittingMode : null, Boolean(triageState.submittingId || triageState.batchProgress)]);
   inspector.hidden = false;
   if (inspector.dataset.decision === item.id && inspector.dataset.signature === signature) return;
   inspector.dataset.decision = item.id; inspector.dataset.signature = signature;
@@ -840,14 +955,53 @@ function selectTriageItem(item) {
   renderTriageInspector(item);
 }
 
+async function runBatchSnooze(targets) {
+  if (!targets.length || triageState.submittingId || triageState.batchProgress || workspaceBlocked) return;
+  const list = [...targets], succeeded = [], failures = [];
+  triageState.batchProgress = { completed: 0, total: list.length };
+  triageState.undo = null;
+  triageState.status = `正在批量暂缓 (0/${list.length})…`;
+  triageState.statusState = 'pending';
+  syncTriageUI();
+  try {
+    for (const target of list) {
+      const outcome = await submitDecision(target, 'snooze', {}, { autoAdvance: false, refresh: false, manageStatus: false, inBatch: true });
+      if (outcome.ok) succeeded.push(target);
+      else failures.push({ item: target, message: outcome.error?.message || '暂缓失败' });
+      const completed = succeeded.length + failures.length;
+      triageState.batchProgress = { completed, total: list.length };
+      triageState.status = `正在批量暂缓 (${completed}/${list.length})…`;
+      syncTriageUI();
+    }
+    if (failures.length) {
+      const details = failures.map(entry => `${entry.item.title}：${entry.message}`).join('；');
+      triageState.status = succeeded.length
+        ? `批量暂缓完成：成功 ${succeeded.length} 项，失败 ${failures.length} 项（${details}）`
+        : `批量暂缓失败 ${failures.length} 项（${details}）`;
+      triageState.statusState = 'error';
+    } else {
+      triageState.status = `已批量暂缓 ${succeeded.length} 项`;
+      triageState.statusState = 'ok';
+    }
+  } finally {
+    triageState.batchProgress = null;
+    syncTriageUI();
+  }
+  bypassOverviewFreeze = true;
+  try { await overviewController.refresh({ invalidate: true }); } finally { bypassOverviewFreeze = false; }
+}
+
 function renderTriageBatchBar(inst, items) {
   const bar = byId('triage-batch-bar'), selected = inst ? inst.get().selected : [];
   const openSelected = selected.map(id => items.find(d => d.id === id)).filter(d => d && ['open', 'snoozed'].includes(d.effectiveState));
-  bar.hidden = selected.length < 2;
+  const batch = triageState.batchProgress;
+  bar.hidden = selected.length < 2 && !batch;
   if (bar.hidden) { bar.replaceChildren(); return; }
-  const btn = node('button', 'primary-button', `批量暂缓 (${openSelected.length})`); btn.type = 'button'; btn.disabled = !openSelected.length || Boolean(triageState.submittingId);
-  btn.addEventListener('click', async () => { for (const target of openSelected) await submitDecision(target, 'snooze', {}, { autoAdvance: false, refresh: false }); bypassOverviewFreeze = true; try { await overviewController.refresh({ invalidate: true }); } finally { bypassOverviewFreeze = false; } });
-  bar.replaceChildren(node('span', '', `已选 ${selected.length} 项`), btn);
+  const label = batch ? `正在暂缓 (${batch.completed}/${batch.total})` : `批量暂缓 (${openSelected.length})`;
+  const btn = node('button', 'primary-button', label); btn.type = 'button'; btn.disabled = !openSelected.length || Boolean(triageState.submittingId || batch);
+  if (batch) { btn.setAttribute('aria-busy', 'true'); btn.dataset.busy = 'true'; }
+  btn.addEventListener('click', () => void runBatchSnooze(openSelected));
+  bar.replaceChildren(node('span', '', batch ? `正在批量暂缓 ${batch.completed}/${batch.total}` : `已选 ${selected.length} 项`), btn);
 }
 
 function renderTriageWorkbench(items, groupKey) {
@@ -864,8 +1018,8 @@ function renderTriageWorkbench(items, groupKey) {
     if (triageState.expandedId === null && !triageState.userCollapsed) triageState.expandedId = activeItems.find(d => ['open', 'history_review'].includes(d.effectiveState))?.id ?? null;
   }
   renderTriageInspector(activeItems.find(d => d.id === triageState.activeId) ?? activeItems[0]);
-  const signature = JSON.stringify([compact, groupKey, compact ? triageState.expandedId : null, activeItems.map(item => [item, triageBrief(item)])]);
-  if (list.dataset.content === signature) return;
+  const signature = JSON.stringify([compact, groupKey, compact ? triageState.expandedId : null, compact ? [triageState.submittingId, triageState.submittingMode, Boolean(triageState.batchProgress)] : null, activeItems.map(item => [item, triageBrief(item)])]);
+  if (list.dataset.content === signature) { renderTriageBatchBar(triageInst, activeItems); return; }
   const focusedId = list.contains(document.activeElement) ? document.activeElement.closest('[data-decision]')?.dataset.decision : null;
   const prevStop = triageInst?.get().tabStop ?? focusedId ?? triageState.activeId, prevSelected = triageInst?.get().selected ?? [];
   triageCleanups.forEach(fn => fn?.()); triageCleanups = []; triageInst?.destroy();
@@ -1227,6 +1381,7 @@ document.addEventListener('keydown', event => {
   if (document.querySelector('dialog[open]') || event.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
   const key = event.key.toLowerCase();
   if (!['1', '2', 's'].includes(key)) return;
+  if (triageState.submittingId || triageState.batchProgress) { event.preventDefault(); return; }
   const targetId = isCompactTriage() ? (triageState.expandedId ?? triageState.activeId) : triageState.activeId;
   const item = overviewState.data?.decisions?.find(d => d.id === targetId);
   if (!item) return;
