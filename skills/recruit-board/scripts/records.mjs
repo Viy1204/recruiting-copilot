@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildSnapshot, parseCSV, readConfig, readRoles } from '../model.mjs';
 import { insideWorkspace, MAX_FILE_BYTES, readSource, resolveWorkspace } from './reader.mjs';
+import { decodeTextWithMeta } from './text-encoding.mjs';
 
 const MAX_ORIGINAL_BYTES = 24 * 1024 * 1024;
 export const MAX_DOCUMENTS = 30;
@@ -127,8 +128,7 @@ export async function inspectDocument(root, reference) {
     if (reference.sha256 && createHash('sha256').update(bytes).digest('hex') !== reference.sha256) return blocked('归档原件的内容校验不一致，请核对后重新关联', bytes.length);
     let text = null;
     if (['markdown', 'text'].includes(kind)) {
-      const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
-      try { text = new TextDecoder(encoding, { fatal: true }).decode(bytes); }
+      try { ({ text } = decodeTextWithMeta(bytes, { label: '附件' })); }
       catch { return blocked('文本编码无法安全读取，支持 UTF-8 或带 BOM 的 UTF-16', bytes.length); }
       if (/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(text)) return blocked('附件含有二进制控制字节，不能作为文本读取', bytes.length);
     } else if (!validOriginal(bytes, kind)) return blocked('附件字节与声明的文件类型不符或文件头、目录损坏', bytes.length);

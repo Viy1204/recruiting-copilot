@@ -4,11 +4,11 @@
   "sources": [
     {
       "path": "skills/recruit-board/scripts/materials.mjs",
-      "sha256": "fee8a10acdcdbedac7eda4db406a8cf848537cf4b2e70e600f48e064a52a88aa"
+      "sha256": "e504b092ec400e34b9b3779b69f25cc84f096fe45a77ffb2e5d7c399a547232a"
     },
     {
       "path": "skills/recruit-board/scripts/records.mjs",
-      "sha256": "d06bc8951119ceb2a987889ca0a683e318727c0dffb633450ec5c5a3f3ec323b"
+      "sha256": "d5ef07236727ed7bd20df5de8a69c561e0b06a054769e1ff15c1ddd317a63d51"
     },
     {
       "path": "skills/recruit-board/scripts/storage.mjs",
@@ -20,7 +20,7 @@
     },
     {
       "path": "skills/recruit-board/scripts/reader.mjs",
-      "sha256": "0c74f87eb6bc240a076597823205c85d81d0a49d2853f7ad88afc6f6494ff5d4"
+      "sha256": "51f48f47dc8347f5af5c154c4dc4d75e23dc9015ae2615079aaff244d043b775"
     }
   ],
   "mutations": [

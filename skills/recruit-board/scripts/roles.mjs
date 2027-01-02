@@ -13,6 +13,7 @@ import {
   updateFenceState
 } from '../model.mjs';
 import { insideWorkspace, MAX_FILE_BYTES, readSource, resolveWorkspace } from './reader.mjs';
+import { decodeTextWithMeta } from './text-encoding.mjs';
 
 export const ROLE_STATUSES = Object.freeze(['在招', '已下架', '已关闭', '暂停', '待核']);
 export const contextRevision = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -166,21 +167,6 @@ function applyRowCellEdits(text, rowStart, edits) {
   return updated;
 }
 
-function decodeContext(bytes) {
-  let encoding = 'utf8', bom = Buffer.alloc(0), body = bytes;
-  if (bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf]))) { bom = bytes.subarray(0, 3); body = bytes.subarray(3); }
-  else if (bytes.subarray(0, 2).equals(Buffer.from([0xff, 0xfe]))) { encoding = 'utf16le'; bom = bytes.subarray(0, 2); body = bytes.subarray(2); }
-  else if (bytes.subarray(0, 2).equals(Buffer.from([0xfe, 0xff]))) { encoding = 'utf16be'; bom = bytes.subarray(0, 2); body = bytes.subarray(2); }
-  try {
-    const text = new TextDecoder({ utf8: 'utf-8', utf16le: 'utf-16le', utf16be: 'utf-16be' }[encoding], { fatal: true, ignoreBOM: true }).decode(body);
-    return { text, encode: next => {
-      const output = Buffer.from(next, encoding === 'utf8' ? 'utf8' : 'utf16le');
-      if (encoding === 'utf16be') output.swap16();
-      return Buffer.concat([bom, output]);
-    } };
-  } catch { throw failure('CONTEXT_ENCODING', '岗位配置编码无法安全保留，请使用有效的 UTF-8 或带 BOM 的 UTF-16 文本'); }
-}
-
 export function replaceRoleStatus(text, roleOrId, status, { lastChange } = {}) {
   if (!ROLE_STATUSES.includes(status)) throw failure('ROLE_STATUS_INVALID', '岗位状态仅支持在招、已下架、已关闭、暂停或待核');
   const table = readRoleTable(text);
@@ -205,7 +191,7 @@ async function contextFile(root) {
   if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_FILE_BYTES || !insideWorkspace(root, await realpath(file))) throw failure('CONTEXT_UNSAFE', '岗位配置必须是工作区内的普通文本文件');
   const bytes = await readFile(file);
   if (bytes.length > MAX_FILE_BYTES) throw failure('CONTEXT_TOO_LARGE', '岗位配置超过读取上限');
-  return { file, info, bytes, ...decodeContext(bytes) };
+  return { file, info, bytes, ...decodeTextWithMeta(bytes, { label: '岗位配置', code: 'CONTEXT_ENCODING', status: 400 }) };
 }
 
 async function configDirectory(root, create = false) {
@@ -241,7 +227,7 @@ async function roleConfig(root, configured) {
   if (bytes.length > MAX_FILE_BYTES) throw failure('ROLE_CONFIG_TOO_LARGE', '岗位归并配置超过读取上限', 422);
   const revision = contextRevision(bytes);
   try {
-    const decoded = decodeContext(bytes);
+    const decoded = decodeTextWithMeta(bytes, { label: '岗位配置', code: 'CONTEXT_ENCODING', status: 400 });
     return { file, info, bytes, ...decoded, value: JSON.parse(decoded.text), parsed: readConfig(decoded.text, configured), revision, status: 'ok' };
   } catch { throw Object.assign(failure('ROLE_CONFIG_INVALID', '岗位归并配置的编码、JSON 或映射无效，请核对后重试', 422), { revision }); }
 }
@@ -418,7 +404,7 @@ async function appendChangelog(root, entry, defaultMode = 0o644) {
     if (fileInfo.size > MAX_FILE_BYTES) throw failure('CHANGELOG_TOO_LARGE', '变更日志超过大小上限', 422);
     const raw = await readFile(changelogFile);
     if (raw.length > MAX_FILE_BYTES) throw failure('CHANGELOG_TOO_LARGE', '变更日志超过大小上限', 422);
-    existing = decodeContext(raw).text;
+    existing = decodeTextWithMeta(raw, { label: '岗位配置', code: 'CONTEXT_ENCODING', status: 400 }).text;
     fileMode = fileInfo.mode & 0o777;
   }
   const prefix = existing.length > 0 && !existing.endsWith('\n') ? `${existing}\n` : existing;

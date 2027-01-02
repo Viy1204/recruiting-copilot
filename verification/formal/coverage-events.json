@@ -4,7 +4,7 @@
   "sources": [
     {
       "path": "skills/recruit-board/scripts/events.mjs",
-      "sha256": "4a8b5c2272014226a3f300397b4a283ad10f9533d57cdfefe0a958e7f2d8d19e"
+      "sha256": "103ab71b668b7f024ba701e3a712f9b97319b7bce3558d1885a140ed9466b087"
     },
     {
       "path": "skills/recruit-board/scripts/progress.mjs",
@@ -16,7 +16,7 @@
     },
     {
       "path": "skills/recruit-board/scripts/records.mjs",
-      "sha256": "d06bc8951119ceb2a987889ca0a683e318727c0dffb633450ec5c5a3f3ec323b"
+      "sha256": "d5ef07236727ed7bd20df5de8a69c561e0b06a054769e1ff15c1ddd317a63d51"
     }
   ],
   "mutations": [

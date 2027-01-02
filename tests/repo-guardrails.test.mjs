@@ -59,6 +59,30 @@ test('反例 2（PR #81 #2/#3）：新脚本手写 lstat/readFile/TextDecoder �
   assert.match(hits[0].message, /workspace-io\.mjs/);
 });
 
+test('text-encoding.mjs 允许使用 TextDecoder，已迁移的 legacy 脚本禁止新增直接 TextDecoder 调用', async t => {
+  const root = await makeFixtureRepo(t);
+  await writeFile(
+    path.join(root, 'skills/recruit-board/scripts/text-encoding.mjs'),
+    "export const decode = bytes => new TextDecoder('utf-8', { fatal: true }).decode(bytes);\n",
+    'utf8'
+  );
+  assert.equal(checkRepoGuardrails(root).ok, true);
+
+  for (const script of ['events.mjs', 'materials.mjs', 'reader.mjs', 'records.mjs', 'roles.mjs']) {
+    const file = path.join(root, 'skills/recruit-board/scripts', script);
+    await writeFile(
+      file,
+      "import { readFile } from 'node:fs/promises';\nexport const read = async p => new TextDecoder('utf-8', { fatal: true }).decode(await readFile(p));\n",
+      'utf8'
+    );
+    const result = checkRepoGuardrails(root);
+    assert.equal(result.ok, false, `${script} should fail on direct TextDecoder`);
+    const hits = result.violations.filter(v => v.rule === 'no-adhoc-workspace-io');
+    assert.equal(hits.length, 1, `${script} should only flag TextDecoder while keeping readFile grandfathered`);
+    await rm(file);
+  }
+});
+
 test('反例 3（PR #75/#77）：新建未登记锁文件（如 context-hygiene.lock）必须被拦截', async t => {
   const root = await makeFixtureRepo(t);
   await writeFile(
