@@ -18,11 +18,12 @@ const sources = (ledger = header, runFiles = { status: 'missing' }) => ({
   context: { status: 'ok', text: context, updatedAt: now }, runFiles
 });
 
-test('九列 CSV 支持 BOM、quoted 逗号、转义引号、CRLF 与引号内换行，不泄漏私密列', () => {
+test('九列 CSV 支持 BOM、quoted 逗号、转义引号、CRLF 与引号内换行，输出背景/轮次/备注且不暴露简历路径', () => {
   const csv = '﻿' + header.replace('\n', '\r\n') + '1,"合成,甲","合成""岗位",背景,A,已回复,test,private.pdf,"联系方式\r\n私密备注"\r\n';
   const { candidates } = readCandidates(csv);
-  assert.deepEqual(candidates.map(c => [c.name, c.role, c.rawStatus, c.stage]), [['合成,甲', '合成"岗位', '已回复', 'talking']]);
-  assert.equal(JSON.stringify(candidates).includes('联系方式'), false);
+  assert.deepEqual(candidates.map(c => [c.name, c.role, c.rawStatus, c.stage, c.background, c.sourceRound, c.notes]), [
+    ['合成,甲', '合成"岗位', '已回复', 'talking', '背景', 'test', '联系方式\r\n私密备注']
+  ]);
   assert.equal(JSON.stringify(candidates).includes('private.pdf'), false);
 });
 
@@ -63,18 +64,18 @@ test('姓名＋岗位去重，状态冲突计一人但保留未能决定状态�
   assert.match(candidateStatus(ratingConflict.candidates[0]), /评级冲突/);
 });
 
-test('姓名搜索支持完整与部分中文、英文大小写、全角与连续空白，只匹配姓名', () => {
+test('多字段搜索支持完整与部分中文、英文大小写、全角与连续空白，姓名命中排在岗位/背景/轮次/备注前', () => {
   const snapshot = buildSnapshot(sources(header + [
     row('合成张明', '合成程序岗', '已回复'), row('Alice Chen', '合成动画岗', '已排除'),
     row('ＡＬＩＣＥ　ＷＡＮＧ', '合成程序岗', '待初筛'), row('Bob  Li', 'Alice岗位', '待确认')
   ].join('\n')));
   assert.deepEqual(searchCandidates(snapshot, '合成张明').map(person => person.name), ['合成张明']);
   assert.deepEqual(searchCandidates(snapshot, '张明').map(person => person.name), ['合成张明']);
-  assert.deepEqual(searchCandidates(snapshot, '  ａｌｉｃｅ  ').map(person => person.name), ['Alice Chen', 'ＡＬＩＣＥ　ＷＡＮＧ']);
+  assert.deepEqual(searchCandidates(snapshot, '  ａｌｉｃｅ  ').map(person => person.name), ['Alice Chen', 'ＡＬＩＣＥ　ＷＡＮＧ', 'Bob  Li']);
   assert.deepEqual(searchCandidates(snapshot, ' BOB　 LI ').map(person => person.name), ['Bob  Li']);
-  assert.deepEqual(searchCandidates(snapshot, '合成程序岗'), []);
+  assert.deepEqual(searchCandidates(snapshot, '合成程序岗').map(person => person.name), ['合成张明', 'ＡＬＩＣＥ　ＷＡＮＧ']);
   assert.deepEqual(searchCandidates(snapshot, '已回复'), []);
-  assert.deepEqual(searchCandidates(snapshot, '私密备注'), []);
+  assert.deepEqual(searchCandidates(snapshot, '私密备注').length, 4);
   for (const query of ['', ' ', '\t\n　']) assert.deepEqual(searchCandidates(snapshot, query), []);
   assert.deepEqual(searchCandidates(snapshot), []);
 });

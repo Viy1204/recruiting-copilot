@@ -81,7 +81,7 @@ test('CLI 校验参数/安全 ID，start 返回独立 ID，有限命令支持 --
   assert.equal(JSON.parse(stdout).daily.steps.length, 9);
 });
 
-test('HTTP 绑定 loopback、只读白名单、Host/Origin 限制与无 CORS；快照不暴露路径/备注', async t => {
+test('HTTP 绑定 loopback、只读白名单、Host/Origin 限制与无 CORS；快照含台账元数据但不暴露路径', async t => {
   const root = await workspace(t);
   const server = await createBoardServer({ workspace: root, now: () => now });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -94,7 +94,9 @@ test('HTTP 绑定 loopback、只读白名单、Host/Origin 限制与无 CORS；�
   assert.equal(response.headers['cache-control'], 'no-store');
   const data = JSON.parse(response.body);
   assert.equal(data.candidates.length, 1);
-  for (const privateText of [root, '秘密简历.pdf', '电话00000', '隐私背景']) assert.equal(response.body.includes(privateText), false);
+  assert.equal(data.candidates[0].background, '隐私背景');
+  assert.equal(data.candidates[0].notes, '电话00000');
+  for (const privateText of [root, '秘密简历.pdf']) assert.equal(response.body.includes(privateText), false);
   assert.equal((await request(port, '/api/snapshot', { method: 'POST' })).status, 405);
   assert.equal((await request(port, '/api/snapshot', { headers: { Host: 'evil.example' } })).status, 403);
   assert.equal((await request(port, '/api/snapshot', { headers: { Origin: 'https://evil.example' } })).status, 403);

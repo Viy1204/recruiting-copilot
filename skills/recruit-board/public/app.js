@@ -1,4 +1,4 @@
-import { candidateStatus, candidateSubject, validateContext, ROLE_SCOPES, RUN_LABELS, searchCandidates, selectRoles, selectTask, STAGES, STEP_LABELS } from '/model.mjs';
+import { candidateFacets, candidateStatus, candidateSubject, filterCandidates, validateContext, ROLE_SCOPES, RUN_LABELS, searchCandidates, selectRoles, selectTask, STAGES, STEP_LABELS, UNRATED_FILTER } from '/model.mjs';
 import { createSnapshotController } from '/live.mjs';
 import { ariaKeyshortcuts, bindLayer, bindPart, createChange, createReorder, createRovingFocus, createSelection, definePrimitive, formatShortcut, fuzzyScore, keepFocus, matchRanges, matchSegments, matchesShortcut, registerShortcut } from '/vendor/ui-sdk-core/index.js';
 
@@ -10,6 +10,8 @@ let workspaceBlocked = initialWorkspace !== null && expectedWorkspaceKey === nul
 let snapshot = null, taskSelection = { mode: 'live', runId: null }, selectedStage = 'all', disconnected = false;
 let selectionMessage = '', displayedRun = null, pageActive = true;
 let candidateSearchLimit = 20, candidateStageLimit = 20, appliedCandidateActivity;
+const searchFacets = { rating: '', sourceRound: '' };
+const stageFacets = { rating: '', sourceRound: '' };
 const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
 const text = (target, value) => { const element = typeof target === 'string' ? byId(target) : target; if (element.textContent !== value) element.textContent = value; };
 let selectedCandidateId = null, candidateOrigin = null, recordRequest = 0, documentRequest = 0, roleRequest = 0, roleInfo = null, csrfToken = null;
@@ -1578,6 +1580,100 @@ function bindCandidateRoving(key, list, prevStop, focusedId) {
   }
 }
 
+function syncFacetControls(candidates, facets, ratingId, sourceId, clearId) {
+  const available = candidateFacets(candidates);
+  const ratingSelect = byId(ratingId), sourceSelect = byId(sourceId);
+  if (facets.rating && facets.rating !== UNRATED_FILTER && !available.ratings.includes(facets.rating)) facets.rating = '';
+  if (facets.sourceRound && !available.sourceRounds.includes(facets.sourceRound)) facets.sourceRound = '';
+  const ratingOptions = [['', '全部评级'], ...available.ratings.map(value => [value, value]), [UNRATED_FILTER, '未评级']];
+  const sourceOptions = [['', '全部来源轮次'], ...available.sourceRounds.map(value => [value, value])];
+  options(ratingSelect, ratingOptions, facets.rating);
+  options(sourceSelect, sourceOptions, facets.sourceRound);
+  byId(clearId).hidden = !facets.rating && !facets.sourceRound;
+}
+
+function setExportStatus(id, message, isError = false) {
+  const target = byId(id);
+  text(target, message);
+  target.hidden = !message;
+  target.dataset.state = isError ? 'error' : 'ok';
+}
+
+function parseDownloadFilename(header) {
+  const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(header ?? '');
+  if (utf8) {
+    try { return decodeURIComponent(utf8[1]); } catch {}
+  }
+  const plain = /filename="([^"]+)"/i.exec(header ?? '');
+  return plain?.[1] || 'candidates.csv';
+}
+
+async function exportCandidatesCsv(origin) {
+  const statusId = origin === 'search' ? 'search-export-status' : 'stage-export-status';
+  if (workspaceBlocked) {
+    setExportStatus(statusId, '工作区连接已变化，无法导出 CSV，请重新打开看板。', true);
+    return;
+  }
+  if (disconnected) {
+    setExportStatus(statusId, '本机看板服务未连接，暂时无法导出 CSV，请确认服务运行后重试。', true);
+    return;
+  }
+  if (!snapshot || snapshot.candidates === null) {
+    setExportStatus(statusId, '候选台账尚未成功读取，暂时无法导出 CSV。', true);
+    return;
+  }
+  const params = new URLSearchParams();
+  if (origin === 'search') {
+    const query = byId('candidate-query').value.trim();
+    if (query) params.set('query', query);
+    if (searchFacets.rating) params.set('rating', searchFacets.rating);
+    if (searchFacets.sourceRound) params.set('sourceRound', searchFacets.sourceRound);
+  } else {
+    params.set('scope', rolePreferences.scope);
+    if (rolePreferences.scope === 'following' && rolePreferences.following.length) {
+      params.set('following', JSON.stringify(rolePreferences.following));
+    }
+    if (rolePreferences.role) params.set('role', rolePreferences.role);
+    if (selectedStage && selectedStage !== 'all') params.set('stage', selectedStage);
+    if (stageFacets.rating) params.set('rating', stageFacets.rating);
+    if (stageFacets.sourceRound) params.set('sourceRound', stageFacets.sourceRound);
+  }
+  if (expectedWorkspaceKey) params.set('workspace', expectedWorkspaceKey);
+  setExportStatus(statusId, '正在导出 CSV…');
+  try {
+    const response = await fetch(`/api/candidates/export.csv${params.size ? `?${params}` : ''}`, { cache: 'no-store', headers: workspaceHeaders() });
+    if (response.status === 409) {
+      blockWorkspace();
+      setExportStatus(statusId, '服务已指向其他工作区，无法导出 CSV，请重新打开看板。', true);
+      return;
+    }
+    if (!response.ok) {
+      let message = '导出 CSV 失败，请重试。';
+      try {
+        const payload = await response.json();
+        if (payload?.error?.message) message = payload.error.message;
+      } catch {}
+      setExportStatus(statusId, message, true);
+      return;
+    }
+    const blob = await response.blob();
+    const filename = parseDownloadFilename(response.headers.get('content-disposition'));
+    if (typeof URL.createObjectURL === 'function') {
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = filename;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    }
+    setExportStatus(statusId, `已导出 ${filename}`);
+  } catch {
+    setExportStatus(statusId, '本机看板服务未连接，暂时无法导出 CSV，请确认服务运行后重试。', true);
+  }
+}
+
 function renderCandidateSearch() {
   const query = byId('candidate-query').value;
   const searching = query.trim().length > 0;
@@ -1587,15 +1683,19 @@ function renderCandidateSearch() {
   results.hidden = !searching;
   byId('clear-candidate-search').hidden = !query.length;
   if (!searching) return;
-  const matches = activityOrder(snapshot ? searchCandidates(snapshot, query) : null);
+  const queryMatches = snapshot ? searchCandidates(snapshot, query) : null;
+  syncFacetControls(queryMatches, searchFacets, 'search-rating-filter', 'search-source-filter', 'clear-search-facets');
+  const filtered = queryMatches === null ? null : filterCandidates(queryMatches, searchFacets);
+  const matches = activityOrder(filtered);
   const shown = matches?.slice(0, candidateSearchLimit) ?? [];
-  text('candidate-search-status', matches === null ? '候选台账尚未成功读取，匹配人数未知。' : `找到 ${matches.length} 条候选记录 · 已显示 ${shown.length} 条`);
+  const hasFacet = Boolean(searchFacets.rating || searchFacets.sourceRound);
+  text('candidate-search-status', matches === null ? '候选台账尚未成功读取，匹配人数未知。' : hasFacet ? `筛选后 ${matches.length} 条（共匹配 ${queryMatches.length} 条）· 已显示 ${shown.length} 条` : `找到 ${matches.length} 条候选记录 · 已显示 ${shown.length} 条`);
   const stale = workspaceBlocked ? '工作区连接已变化，以下保留上次搜索记录，请重新打开看板。' : disconnected ? '连接断开，以下搜索结果来自上次读取的台账。' : snapshot?.sources.ledger.status === 'stale' ? '以下搜索结果沿用上次候选记录（陈旧）。' : '';
   text('candidate-search-stale', stale); byId('candidate-search-stale').hidden = !stale;
   const more = byId('show-more-candidates');
   more.hidden = matches === null || shown.length === matches.length;
   const list = byId('candidate-search-list');
-  const signature = JSON.stringify([matches === null, shown.map(candidate => [candidate.id, candidate.name, candidate.role, candidate.rawRole, candidate.stage, candidate.rating, candidateStatus(candidate), candidateActivityMap().get(candidate.id) ?? null])]);
+  const signature = JSON.stringify([matches === null, hasFacet, shown.map(candidate => [candidate.id, candidate.name, candidate.role, candidate.rawRole, candidate.stage, candidate.rating, candidateStatus(candidate), candidateActivityMap().get(candidate.id) ?? null])]);
   if (list.dataset.content === signature) return;
   list.dataset.content = signature;
   const focused = list.contains(document.activeElement) ? document.activeElement : null;
@@ -1604,7 +1704,7 @@ function renderCandidateSearch() {
   cleanupCandidateRoving('search');
   const previous = new Map([...list.children].map(item => [item.dataset.candidate, item]));
   const items = shown.map(candidate => candidateListRow(candidate, 'search', previous.get(candidate.id)));
-  if (!items.length) items.push(node('li', 'empty-state', matches === null ? '等待成功读取台账后再显示匹配结果。' : '未找到匹配的人选，请尝试完整姓名或部分姓名。'));
+  if (!items.length) items.push(node('li', 'empty-state', matches === null ? '等待成功读取台账后再显示匹配结果。' : '未找到匹配的人选，请尝试姓名、岗位、现职/背景、来源轮次、备注关键词或调整筛选条件。'));
   for (const item of previous.values()) if (!items.includes(item)) item.remove();
   let position = list.firstElementChild;
   for (const item of items) { if (item !== position) list.insertBefore(item, position); position = item.nextElementSibling; }
@@ -1615,6 +1715,7 @@ function renderCandidateSearch() {
 function changeCandidateSearch() {
   setWorkspaceNavTarget('roles');
   candidateSearchLimit = 20;
+  setExportStatus('search-export-status', '');
   if (candidateOrigin) closeCandidate();
   renderCandidateSearch();
   if (snapshot) renderRunResults(selectedRun());
@@ -1622,6 +1723,9 @@ function changeCandidateSearch() {
 
 function clearCandidateSearch(focusInput = true) {
   byId('candidate-query').value = '';
+  searchFacets.rating = '';
+  searchFacets.sourceRound = '';
+  setExportStatus('search-export-status', '');
   changeCandidateSearch();
   if (focusInput) byId('candidate-query').focus({ preventScroll: true });
 }
@@ -2370,12 +2474,15 @@ function renderStages(announce = false, view = currentRoleView()) {
   byId('show-all-stage-candidates').setAttribute('aria-pressed', String(selectedStage === 'all'));
   if (selectedStage !== null) {
     const stage = selectedStage === 'all' ? { label: '全部阶段', count: view.total } : view.stages.find(stage => stage.id === selectedStage);
-    const members = activityOrder(view.candidates?.filter(candidate => selectedStage === 'all' || candidate.stage === selectedStage));
+    const baseMembers = view.candidates?.filter(candidate => selectedStage === 'all' || candidate.stage === selectedStage) ?? null;
+    syncFacetControls(baseMembers, stageFacets, 'stage-rating-filter', 'stage-source-filter', 'clear-stage-facets');
+    const hasFacet = Boolean(stageFacets.rating || stageFacets.sourceRound);
+    const members = activityOrder(baseMembers === null ? null : filterCandidates(baseMembers, stageFacets));
     const shown = members?.slice(0, candidateStageLimit) ?? [];
     text('detail-title', stage.label);
-    text('detail-count', stage.count === null ? '记录数未知' : `${stage.count} 条候选记录${members.length > shown.length ? ` · 已显示 ${shown.length} 条` : ''}`);
+    text('detail-count', stage.count === null ? '记录数未知' : hasFacet ? `筛选后 ${members.length} / ${stage.count} 条候选记录${members.length > shown.length ? ` · 已显示 ${shown.length} 条` : ''}` : `${stage.count} 条候选记录${members.length > shown.length ? ` · 已显示 ${shown.length} 条` : ''}`);
     byId('show-more-stage-candidates').hidden = !members || shown.length === members.length;
-    const signature = JSON.stringify([rolePreferences.scope, rolePreferences.following, rolePreferences.role, selectedStage, stage.count, shown, shown.map(candidate => candidateActivityMap().get(candidate.id) ?? null)]);
+    const signature = JSON.stringify([rolePreferences.scope, rolePreferences.following, rolePreferences.role, selectedStage, stageFacets.rating, stageFacets.sourceRound, stage.count, shown, shown.map(candidate => candidateActivityMap().get(candidate.id) ?? null)]);
     const list = byId('candidate-list');
     if (list.dataset.content !== signature) {
       list.dataset.content = signature;
@@ -2385,7 +2492,7 @@ function renderStages(announce = false, view = currentRoleView()) {
       cleanupCandidateRoving('stage');
       const previous = new Map([...list.children].map(item => [item.dataset.candidate, item]));
       const candidates = shown.map(candidate => candidateListRow(candidate, 'stage', previous.get(candidate.id)));
-      if (!candidates.length) candidates.push(node('li', 'empty-state', stage.count === null ? '台账未读取，记录数未知' : selectedStage === 'all' ? '当前岗位范围没有候选记录' : '此阶段暂无候选记录'));
+      if (!candidates.length) candidates.push(node('li', 'empty-state', stage.count === null ? '台账未读取，记录数未知' : hasFacet ? '当前筛选条件下没有匹配的人选' : selectedStage === 'all' ? '当前岗位范围没有候选记录' : '此阶段暂无候选记录'));
       list.replaceChildren(...candidates);
       bindCandidateRoving('stage', list, prevStop, focusedId);
     }
@@ -2799,11 +2906,53 @@ byId('candidate-query').addEventListener('keydown', event => {
 });
 byId('clear-candidate-search').addEventListener('click', clearCandidateSearch);
 byId('show-more-candidates').addEventListener('click', () => {
-  const firstNew = activityOrder(searchCandidates(snapshot, byId('candidate-query').value))?.[candidateSearchLimit]?.id;
+  const firstNew = activityOrder(searchCandidates(snapshot, byId('candidate-query').value, searchFacets))?.[candidateSearchLimit]?.id;
   candidateSearchLimit += 20;
   renderCandidateSearch();
   [...byId('candidate-search-list').querySelectorAll('button')].find(button => button.dataset.candidate === firstNew)?.focus({ preventScroll: true });
 });
+byId('search-rating-filter').addEventListener('change', event => {
+  searchFacets.rating = event.target.value;
+  candidateSearchLimit = 20;
+  setExportStatus('search-export-status', '');
+  renderCandidateSearch();
+});
+byId('search-source-filter').addEventListener('change', event => {
+  searchFacets.sourceRound = event.target.value;
+  candidateSearchLimit = 20;
+  setExportStatus('search-export-status', '');
+  renderCandidateSearch();
+});
+byId('clear-search-facets').addEventListener('click', () => {
+  searchFacets.rating = '';
+  searchFacets.sourceRound = '';
+  candidateSearchLimit = 20;
+  setExportStatus('search-export-status', '');
+  renderCandidateSearch();
+  byId('search-rating-filter').focus({ preventScroll: true });
+});
+byId('export-search-csv').addEventListener('click', () => { void exportCandidatesCsv('search'); });
+byId('stage-rating-filter').addEventListener('change', event => {
+  stageFacets.rating = event.target.value;
+  candidateStageLimit = 20;
+  setExportStatus('stage-export-status', '');
+  if (snapshot) renderStages();
+});
+byId('stage-source-filter').addEventListener('change', event => {
+  stageFacets.sourceRound = event.target.value;
+  candidateStageLimit = 20;
+  setExportStatus('stage-export-status', '');
+  if (snapshot) renderStages();
+});
+byId('clear-stage-facets').addEventListener('click', () => {
+  stageFacets.rating = '';
+  stageFacets.sourceRound = '';
+  candidateStageLimit = 20;
+  setExportStatus('stage-export-status', '');
+  if (snapshot) renderStages();
+  byId('stage-rating-filter').focus({ preventScroll: true });
+});
+byId('export-stage-csv').addEventListener('click', () => { void exportCandidatesCsv('stage'); });
 byId('role-query').addEventListener('input', () => { if (snapshot) { const view = renderRoleControls(); renderStages(false, view); } });
 byId('role-search-disclosure').addEventListener('toggle', () => {
   byId('role-search-disclosure').querySelector('summary').setAttribute('aria-expanded', String(byId('role-search-disclosure').open));
@@ -2903,7 +3052,8 @@ byId('show-all-stage-candidates').addEventListener('click', () => {
   if (snapshot) { renderStages(); focusWorkbenchTarget(byId('detail-title'), 'nearest'); }
 });
 byId('show-more-stage-candidates').addEventListener('click', () => {
-  const members = activityOrder(currentRoleView().candidates?.filter(candidate => selectedStage === 'all' || candidate.stage === selectedStage));
+  const base = currentRoleView().candidates?.filter(candidate => selectedStage === 'all' || candidate.stage === selectedStage) ?? null;
+  const members = activityOrder(base === null ? null : filterCandidates(base, stageFacets));
   const firstNew = members?.[candidateStageLimit]?.id;
   candidateStageLimit += 20; renderStages();
   [...byId('candidate-list').querySelectorAll('button')].find(button => button.dataset.candidate === firstNew)?.focus({ preventScroll: true });

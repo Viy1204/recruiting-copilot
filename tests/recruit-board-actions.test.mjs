@@ -72,8 +72,11 @@ test('候选详情按原ID读取私密列，唯一同名同岗位档案及其相
   assert.equal(opened.text, archive);
   assert.equal(opened.absolutePath, path.join(root, '03-interview/合成甲.md'));
   const snapshot = await readSnapshot(root);
-  assert.ok(!JSON.stringify(snapshot).includes('合成背景'));
-  assert.ok(!JSON.stringify(snapshot).includes('合成私密备注'));
+  assert.equal(snapshot.candidates[0].background, '合成背景');
+  assert.equal(snapshot.candidates[0].sourceRound, '合成来源');
+  assert.equal(snapshot.candidates[0].notes, '<script>合成私密备注</script>');
+  assert.ok(!JSON.stringify(snapshot).includes('resume.pdf'));
+  assert.ok(!JSON.stringify(snapshot).includes(root));
   assert.ok(!JSON.stringify(detail).includes(root));
   await assert.rejects(readCandidateDocument(root, key('合成乙'), document.id), /未找到/);
   await assert.rejects(readCandidateDetail(root, 'not-json'), /标识无效/);

@@ -132,7 +132,7 @@ async function page(t, { decisions = [], highlights = [], overviewStatus = 'ok',
     if (url.pathname === '/api/runs/highlights') return Response.json({ runId: selected.id, highlights: selected.highlights, revision: selected.highlightsRevision, updatedAt: selected.updatedAt });
     throw new Error(`未预期请求 ${url.pathname}`);
   };
-  const executable = script.replace(/^import .* from '\/model\.mjs';\r?\n/, 'const { candidateStatus, candidateSubject, validateContext, ROLE_SCOPES, RUN_LABELS, searchCandidates, selectRoles, selectTask, STAGES, STEP_LABELS } = window.__model;\n').replace(/^import .* from '\/live\.mjs';\r?\n/m, 'const createSnapshotController = window.__controller;\n').replace(/^import \{([^}]+)\} from '\/vendor\/ui-sdk-core\/index\.js';\r?\n/m, 'const {$1} = window.__uiSdkCore;\n');
+  const executable = script.replace(/^import \{([^}]+)\} from '\/model\.mjs';\r?\n/, 'const {$1} = window.__model;\n').replace(/^import .* from '\/live\.mjs';\r?\n/m, 'const createSnapshotController = window.__controller;\n').replace(/^import \{([^}]+)\} from '\/vendor\/ui-sdk-core\/index\.js';\r?\n/m, 'const {$1} = window.__uiSdkCore;\n');
   w.eval(`(() => {${executable}\n})();`);
   t.after(() => { globalThis.HTMLElement = prevHtmlElement; w.dispatchEvent(new w.Event('pagehide')); w.close(); assert.deepEqual(errors, []); });
   await settle();
@@ -194,7 +194,7 @@ test('没有当前待回答时直接显示历史待核对，正常空、未接�
   assert.equal(failed.$('#retry-workspace-overview').hidden, false);
 });
 
-test('名单默认显示当前范围，阶段点击可见，姓名搜索跨历史岗位且不扩展成岗位匹配', async t => {
+test('名单默认显示当前范围，阶段点击可见，多字段搜索跨历史岗位且支持岗位匹配', async t => {
   const p = await page(t);
   await navigate(p, 'roles');
   assert.equal(visible(p.$('#candidate-detail')), true);
@@ -208,6 +208,8 @@ test('名单默认显示当前范围，阶段点击可见，姓名搜索跨历�
   assert.match(p.$('#candidate-search-list').textContent, /测试历史岗/);
   assert.equal(new URL(p.w.location.href).searchParams.has('query'), false);
   p.input('#candidate-query', '测试在招岗'); await settle();
+  assert.equal(p.all('#candidate-search-list > [data-candidate]').length, 2);
+  p.input('#candidate-query', '不存在的关键词'); await settle();
   assert.equal(p.all('#candidate-search-list > [data-candidate]').length, 0);
   assert.match(p.$('#candidate-search-list').textContent, /未找到匹配的人选/);
   p.$('#clear-candidate-search').click(); await settle();

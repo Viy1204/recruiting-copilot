@@ -29,7 +29,7 @@ export type WorkspaceOverview = {
   diagnostics: Diagnostic[];
 };
 export type WorkspaceOverviewSummary = Omit<WorkspaceOverview, 'decisions' | 'highlights' | 'candidateActivity'>;
-export type Candidate = { id: string; name: string; role: string; rawRole: string; rating: string | null; rawStatus: string | null; stage: string; conflict: boolean; statuses: string[] };
+export type Candidate = { id: string; name: string; role: string; rawRole: string; rating: string | null; rawStatus: string | null; stage: string; conflict: boolean; statuses: string[]; background?: string; sourceRound?: string; notes?: string };
 export type Role = { name: string; priority: string | null; status: string | null; configured: boolean; roleId?: string; rawStatus?: string; statusNote?: string };
 export type RoleTableRow = {
   line: number;
