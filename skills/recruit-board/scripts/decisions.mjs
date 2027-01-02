@@ -1,6 +1,5 @@
 import { lstat, open, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { applyDecision, decisionId, decisionView, validateCommand, validateDecision } from '../decisions-domain.mjs';
 import { boardDirectory, readJSONFile, withItemLock, writeJSONFile } from './storage.mjs';
 import { insideWorkspace, resolveWorkspace } from './reader.mjs';
@@ -158,7 +157,7 @@ export function parseInput(raw) {
   return value;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.filename === path.resolve(process.argv[1])) {
   try { process.stdout.write(`${JSON.stringify(await decisionsCLI(process.argv.slice(2)), null, 2)}\n`); }
   catch (error) { process.stderr.write(`招聘事项：${error.message}\n`); process.exitCode = 1; }
 }

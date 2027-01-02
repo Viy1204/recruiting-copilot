@@ -1,7 +1,6 @@
 import http from 'node:http';
 import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { assertRunId } from '../model.mjs';
 import { MAX_FILE_BYTES, readSnapshot, resolveWorkspace, workspaceKeyForRoot } from './reader.mjs';
@@ -23,7 +22,7 @@ const DECISION_MESSAGES = {
   'resolve-history': '历史事项已核对'
 };
 
-const publicRoot = fileURLToPath(new URL('../public/', import.meta.url));
+const publicRoot = path.resolve(import.meta.dirname, '../public');
 const vendorRoot = path.resolve(publicRoot, 'vendor', 'ui-sdk-core');
 
 function resolveVendorAsset(pathname) {
@@ -262,7 +261,7 @@ export function parseServerArgs(args) {
   return options;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.filename === path.resolve(process.argv[1])) {
   try {
     const options = parseServerArgs(process.argv.slice(2));
     const root = await resolveWorkspace(options.workspace);

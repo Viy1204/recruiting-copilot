@@ -2,9 +2,8 @@ import { createHash } from 'node:crypto';
 import { checkHostParity } from './check-skill-parity.mjs';
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const defaultRepoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const defaultRepoRoot = path.resolve(import.meta.dirname, '..');
 
 const LEGACY_IO_SCRIPTS = new Set([
   'workspace-io.mjs',
@@ -558,7 +557,7 @@ export function checkRepoGuardrails(root = defaultRepoRoot, { today = new Date()
   return { ok: violations.length === 0, violations };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.filename === path.resolve(process.argv[1])) {
   const result = checkRepoGuardrails(defaultRepoRoot);
   if (result.ok) {
     process.stdout.write('PASS: repo guardrails (0 violations)\n');

@@ -4,11 +4,11 @@
   "sources": [
     {
       "path": "skills/recruit-board/scripts/events.mjs",
-      "sha256": "4a8b5c2272014226a3f300397b4a283ad10f9533d57cdfefe0a958e7f2d8d19e"
+      "sha256": "bbe65f7802b97648acdb678c369df0e8a02cb3291fe6cc27f4028407299f4f09"
     },
     {
       "path": "skills/recruit-board/scripts/progress.mjs",
-      "sha256": "de1e6a0a8dd6c90a866a6926f236e9d8192df0e45c20551bfbfa8b94495cb6dc"
+      "sha256": "a56e0e288d58d6cc073398ce9d5b682f420054b1aada44bbfb23b829fa4bf4cf"
     },
     {
       "path": "skills/recruit-board/model.mjs",

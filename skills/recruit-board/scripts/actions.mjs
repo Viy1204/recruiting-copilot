@@ -1,6 +1,5 @@
 import { spawn } from 'node:child_process';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { readCandidateDetail, readCandidateDocument } from './records.mjs';
 import { readRoleInfo, setRoleStatus } from './roles.mjs';
 import { readRunActivity, readRunHighlights, readRunResults } from './results.mjs';
@@ -60,7 +59,7 @@ export function actionError(error) {
   return { error: { code: typeof error.code === 'string' && /^[A-Z_]+$/.test(error.code) ? error.code : 'ACTION_FAILED', message: error.status || error.code?.startsWith('ROLE_') || error.code?.startsWith('CONTEXT_') || error.code?.startsWith('DOCUMENT_') || error.code?.startsWith('CANDIDATE_') || error.code?.startsWith('RUN_') || error.code === 'ACTION_INPUT_INVALID' ? error.message : '本地资料或岗位操作失败，请检查工作区文件和权限' } };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (process.argv[1] && import.meta.filename === path.resolve(process.argv[1])) {
   try { process.stdout.write(`${JSON.stringify(await actionsCLI(process.argv.slice(2)))}\n`); }
   catch (error) { process.stderr.write(`${JSON.stringify(actionError(error))}\n`); process.exitCode = 1; }
 }
