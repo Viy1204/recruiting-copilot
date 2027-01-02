@@ -717,3 +717,13 @@ test("clearRisk 幂等，重复解除不报错", () => {
   assert.equal(mirror.state.risk, null);
   assert.equal(mirror.state.error, null);
 });
+
+test("client.js 空态引导使用通俗提示，不暴露调试端口或全局 npm 命令", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(new URL("../client.js", import.meta.url), "utf8");
+  const match = source.match(/const EMPTY_HINT = \{([\s\S]*?)\};/);
+  assert.ok(match, "EMPTY_HINT should exist in client.js");
+  assert.doesNotMatch(match[1], /53471/);
+  assert.doesNotMatch(match[1], /npm update -g @viyzhu\/liepin-cli/);
+  assert.doesNotMatch(match[1], /调试端口/);
+});

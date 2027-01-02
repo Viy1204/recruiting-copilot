@@ -645,7 +645,8 @@ test('readRoles 与 selectRoles 宽容解析带附注状态，快照发出 info 
   assert.equal(diag.level, 'info');
   assert.equal(diag.source, 'context');
   assert.match(diag.message, /1/);
-  assert.match(diag.message, /workspace\.mjs migrate/);
+  assert.doesNotMatch(diag.message, /workspace\.mjs migrate/);
+  assert.match(diag.technicalDetail, /workspace\.mjs migrate/);
 
   const active = selectRoles(snapshot, { scope: 'active' });
   assert.deepEqual(active.roles.map(r => r.name), ['恢复岗位', '常规岗位']);
@@ -762,7 +763,10 @@ test('readRoleTable 与 buildSnapshot 在空行或非表格断行时恢复后续
   assert.equal(snapBlank.status, 'partial');
   assert.equal(snapBlank.error, null);
   assert.deepEqual(snapBlank.roles.map(r => r.name), ['岗位A', '岗位B', '岗位C']);
-  assert.ok(snapBlank.diagnostics.some(d => d.code === 'ROLES_TABLE_TRUNCATED' && d.level === 'warning'));
+  const truncatedDiag = snapBlank.diagnostics.find(d => d.code === 'ROLES_TABLE_TRUNCATED' && d.level === 'warning');
+  assert.ok(truncatedDiag);
+  assert.doesNotMatch(truncatedDiag.message, /workspace\.mjs migrate/);
+  assert.match(truncatedDiag.technicalDetail, /workspace\.mjs migrate/);
 
   const proseSplitContext = [
     '## 四、在招岗位与优先级',
@@ -799,4 +803,34 @@ test('readRoleTable 与 buildSnapshot 在空行或非表格断行时恢复后续
     nonBlankBreakLines: [],
     trailingRows: 0
   });
+});
+
+test('配置异常诊断保留原错误码并使用通俗文案，不暴露兼容配置术语', () => {
+  const unreadable = buildSnapshot({
+    ...sources(),
+    config: { status: 'error' }
+  });
+  const unreadableDiag = unreadable.diagnostics.find(item => item.code === 'CONFIG_UNREADABLE');
+  assert.ok(unreadableDiag);
+  assert.doesNotMatch(unreadableDiag.message, /兼容配置/);
+  assert.match(unreadableDiag.message, /自定义映射设置/);
+
+  const withConfig = buildSnapshot({
+    ...sources(),
+    config: { status: 'ok', text: JSON.stringify({ schemaVersion: 1, roleAliases: {}, statusStages: {} }), updatedAt: '2026-11-27T00:00:00.000Z' }
+  });
+  const missing = buildSnapshot({ ...sources(), config: { status: 'missing' } }, withConfig);
+  const missingDiag = missing.diagnostics.find(item => item.code === 'CONFIG_MISSING');
+  assert.ok(missingDiag);
+  assert.doesNotMatch(missingDiag.message, /兼容配置/);
+  assert.match(missingDiag.message, /自定义映射设置/);
+
+  const stale = buildSnapshot({
+    ...sources(),
+    ledger: { status: 'error' },
+    config: { status: 'ok', text: JSON.stringify({ schemaVersion: 1, roleAliases: {}, statusStages: {} }), updatedAt: '2026-11-27T00:00:00.000Z' }
+  }, withConfig);
+  const staleDiag = stale.diagnostics.find(item => item.code === 'CONFIG_SNAPSHOT_STALE');
+  assert.ok(staleDiag);
+  assert.doesNotMatch(staleDiag.message, /兼容配置/);
 });

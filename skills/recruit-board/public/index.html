@@ -61,14 +61,12 @@
         <main id="main-content" class="workbench-main" tabindex="-1">
           <div class="workbench-heading">
             <div class="workbench-heading-copy"><h1 id="workbench-heading" tabindex="-1">招聘工作台</h1><p id="workbench-subtitle" class="workbench-subtitle">先看需要你关注的事</p></div>
-            <div class="workbench-search candidate-search-card">
-              <label class="sr-only" for="candidate-query">按姓名搜索人选</label>
-              <div class="candidate-search-input">
+            <div class="workbench-search">
+              <button id="workbench-search-trigger" class="workbench-search-trigger" type="button" aria-label="全局搜索事项、人选、岗位或执行记录" aria-haspopup="dialog" aria-expanded="false" aria-controls="command-palette">
                 <svg class="search-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/></svg>
-                <input id="candidate-query" class="search-input" type="search" placeholder="按姓名搜索人选" autocomplete="off" aria-describedby="candidate-search-hint" aria-controls="candidate-search-results">
-                <button id="clear-candidate-search" class="text-button" type="button" hidden>清空</button>
-              </div>
-              <p id="candidate-search-hint" class="muted">全部岗位、全部阶段，含历史岗位</p>
+                <span class="workbench-search-placeholder">搜索事项、人选、岗位或执行记录…</span>
+                <kbd id="workbench-search-shortcut">Ctrl+K</kbd>
+              </button>
             </div>
           </div>
           <div id="alerts" class="system-alert" role="status" aria-live="polite" hidden></div>
@@ -136,21 +134,12 @@
         </div>
       </section>
       <section id="role-browser" class="board-group role-section layout-item" data-layout-item="roles" aria-labelledby="candidates-heading" hidden>
-        <div class="board-group-heading role-browser-heading"><h2 id="candidates-heading" tabindex="-1"><span id="role-browser-title">岗位与人选</span></h2><span class="workspace-overview-caption">姓名＋原岗位计数</span></div>
+        <div class="board-group-heading role-browser-heading"><h2 id="candidates-heading" tabindex="-1"><span id="role-browser-title">岗位与人选</span></h2><span class="workspace-overview-caption">按人选与投递岗位统计</span></div>
         <p id="candidate-activity-status" class="candidate-activity-status" role="status" aria-live="polite" aria-atomic="true" hidden></p>
         <div id="candidate-reading-notice" class="workspace-reading-notice" hidden>
           <p role="status" aria-live="polite">工作区进展有更新，当前名单保持原位。</p>
           <button id="candidate-apply-updates" class="text-button" type="button">显示更新</button>
         </div>
-        <section id="candidate-search-results" class="board-group-body" aria-label="人选搜索结果" hidden>
-          <p id="candidate-search-status" class="candidate-search-status" role="status" aria-live="polite" aria-atomic="true"></p>
-          <p id="candidate-search-stale" class="candidate-search-stale" hidden></p>
-          <div id="candidate-search-content">
-            <div class="candidate-table-heading" aria-hidden="true"><span>人选</span><span>岗位</span><span>阶段 / 原状态</span><span>最近进展</span><span>评级</span><span></span></div>
-            <ul id="candidate-search-list" class="candidate-list" aria-label="按姓名匹配的人选"></ul>
-            <button id="show-more-candidates" class="text-button" type="button" aria-controls="candidate-search-list" hidden>显示更多</button>
-          </div>
-        </section>
         <div id="role-blocks" class="board-group-body layout-group" data-layout-group="roles">
         <section id="role-scope" class="board-subsection layout-item" data-layout-item="role-scope" aria-labelledby="role-scope-heading">
           <div class="subsection-heading"><h3 id="role-scope-heading" class="heading-label"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg><span>岗位范围</span></h3><button id="manage-roles" class="text-button manage-roles" type="button" aria-expanded="false" aria-controls="role-manager"><span>管理岗位</span><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m9 6 6 6-6 6"/></svg></button></div>
@@ -340,7 +329,7 @@
           <div><dt>事项记录</dt><dd id="workspace-overview-recorded">尚无成功读取记录</dd></div>
         </dl>
         <div id="source-diagnostics" class="source-diagnostics"></div>
-        <p class="source-note">候选人阶段按当前岗位范围或所选岗位统计，以姓名＋原岗位计数，原状态以台账为准。任务处理名单按本轮已写入的收据计人；岗位筛选不改变选定任务。</p>
+        <p class="source-note">候选人阶段按当前岗位范围或所选岗位统计，按人选与投递岗位统计，原状态以台账为准。任务处理名单按本轮已写入的处理记录计人；岗位筛选不改变选定任务。</p>
       </details>
     </footer>
         </main>

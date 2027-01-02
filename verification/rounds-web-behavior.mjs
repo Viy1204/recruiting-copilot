@@ -395,19 +395,19 @@ test('旧轮次未接入与明确无变化分开显示，所有外部文本安�
   assert.match(p.$('#run-highlights-status').textContent, /明确记录无重要变化/);
 });
 
-test('姓名搜索切换人选视图，导航保留查询岗位与展开量，姓名不进入URL和存储', async t => {
+test('全局搜索在命令面板中展开且不强制切换视图，导航保留岗位与展开量，姓名不进入URL和存储', async t => {
   const data = fixture(); data.overview = overview([decision('kept')]);
   const p = await page(t, data);
   const url = p.window.location.href, storage = { ...p.window.localStorage };
-  p.$('#candidate-query').value = '合成甲'; p.$('#candidate-query').dispatchEvent(new p.window.Event('input')); await settle();
-  p.assertView('role-browser');
-  assert.match(p.$('#candidate-search-list').textContent, /合成甲/);
+  await p.click('#workbench-search-trigger');
+  p.assertView('assistant');
+  assert.equal(p.$('#command-palette').open, true);
+  p.$('#command-palette-input').value = '合成甲'; p.$('#command-palette-input').dispatchEvent(new p.window.Event('input')); await settle();
+  p.assertView('assistant');
+  assert.match(p.$('#command-palette-list').textContent, /合成甲/);
   assert.equal(p.window.location.href, url); assert.deepEqual({ ...p.window.localStorage }, storage);
-  await p.nav('overview'); p.assertView('assistant');
-  assert.equal(p.$('#candidate-query').value, '合成甲');
+  await p.click('#command-palette-close'); p.assertView('assistant');
   await p.nav('roles'); p.assertView('role-browser');
-  assert.equal(p.$('#candidate-search-results').hidden, false);
-  await p.click('#clear-candidate-search'); p.assertView('role-browser');
   p.$('#role').value = '合成工程岗'; p.$('#role').dispatchEvent(new p.window.Event('change'));
   const stage = p.$('#stages button'); stage.click(); await settle();
   const title = p.$('#detail-title').textContent;

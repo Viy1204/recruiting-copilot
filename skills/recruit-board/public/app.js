@@ -1,4 +1,4 @@
-import { candidateStatus, candidateSubject, validateContext, ROLE_SCOPES, RUN_LABELS, searchCandidates, selectRoles, selectTask, STAGES, STEP_LABELS } from '/model.mjs';
+import { candidateStatus, candidateSubject, validateContext, ROLE_SCOPES, RUN_LABELS, selectRoles, selectTask, STAGES, STEP_LABELS } from '/model.mjs';
 import { createSnapshotController } from '/live.mjs';
 import { ariaKeyshortcuts, bindLayer, bindPart, createChange, createReorder, createRovingFocus, createSelection, definePrimitive, formatShortcut, fuzzyScore, keepFocus, matchRanges, matchSegments, matchesShortcut, registerShortcut } from '/vendor/ui-sdk-core/index.js';
 
@@ -9,7 +9,7 @@ let expectedWorkspaceKey = /^[a-f0-9]{64}$/i.test(initialWorkspace ?? '') ? init
 let workspaceBlocked = initialWorkspace !== null && expectedWorkspaceKey === null;
 let snapshot = null, taskSelection = { mode: 'live', runId: null }, selectedStage = 'all', disconnected = false;
 let selectionMessage = '', displayedRun = null, pageActive = true;
-let candidateSearchLimit = 20, candidateStageLimit = 20, appliedCandidateActivity;
+let candidateStageLimit = 20, appliedCandidateActivity;
 const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
 const text = (target, value) => { const element = typeof target === 'string' ? byId(target) : target; if (element.textContent !== value) element.textContent = value; };
 let selectedCandidateId = null, candidateOrigin = null, recordRequest = 0, documentRequest = 0, roleRequest = 0, roleInfo = null, csrfToken = null;
@@ -22,7 +22,7 @@ const triageState = { activeId: null, expandedId: null, drafts: new Map(), statu
 let triageCleanups = [], triageInst = null, bypassOverviewFreeze = false, drawerLayerCleanup = null, pickerLayerCleanup = null, paletteLayerCleanup = null;
 const paletteState = { open: false, query: '', activeIndex: 0, results: [], composing: false, returnFocus: null };
 let paletteIndexCache = { snapshot: null, overview: null, items: [] };
-const candidateRoving = { search: { inst: null, cleanups: [] }, stage: { inst: null, cleanups: [] } };
+const candidateRoving = { stage: { inst: null, cleanups: [] } };
 const drawerState = { page: null, group: 'all', listKind: 'decisions', itemId: null, returnFocus: null, listFocus: null, listScroll: 0, pageScroll: 0, expanded: new Set(), stack: [] };
 let roleRangeMessage = '';
 let runHighlightsRequest = 0, runHighlightsAbort = null;
@@ -257,7 +257,7 @@ function setLayoutEditing(editing) {
   cancelLayoutDrafts(); layoutState.editing = editing;
   byId('edit-layout').setAttribute('aria-expanded', String(editing)); byId('layout-editor').hidden = !editing;
   byId('layout-toolbar').classList.toggle('is-editing', editing); byId('layout-root').classList.toggle('is-editing', editing);
-  setWorkspaceNavTarget(activeView); updateLayoutControls(); renderLayoutStorageNotice(); renderCandidateSearch();
+  setWorkspaceNavTarget(activeView); updateLayoutControls(); renderLayoutStorageNotice();
   announceLayout(editing ? '正在调整布局。可拖动同级模块、点上移／下移，或在把手上使用上下箭头。' : '已完成布局调整。');
   if (!editing) byId('edit-layout').focus({ preventScroll: true });
 }
@@ -409,9 +409,7 @@ function overviewReading() {
       selectedCandidateId
       || (selectedStage && selectedStage !== 'all')
       || !byId('role-manager').hidden
-      || byId('candidate-query').value.trim()
       || byId('candidate-list').contains(active)
-      || byId('candidate-search-list').contains(active)
     ))
     || layoutState.editing
   );
@@ -571,16 +569,23 @@ function eventDetails(item) {
 const decisionBackground = item => item.reason || [...item.history].reverse().find(entry => entry.evidence)?.evidence || '';
 const formatRating = (r, spaced = false) => !r ? '' : /^[SABCD][+-]?$/i.test(r.trim()) ? `${r.trim()}${spaced ? ' ' : ''}级` : r.trim();
 
+const isLegacyHistoryScope = value => value === '历史\u6536\u636e待核对' || value === '历史记录待核对';
+const formatDecisionScope = value => isLegacyHistoryScope(value) ? '历史记录待核对' : value;
+const formatRunReference = runId => {
+  const run = runId ? snapshot?.runs?.find(value => value.id === runId) : null;
+  return run ? `${run.label} · ${shortTime(run.createdAt)}` : '历史任务记录';
+};
+
 function triageBrief(item) {
   const subjects = itemSubjects(item), c = subjects[0]?.current ?? null, act = c ? candidateActivityMap().get(c.id) : null;
   const stageLabel = c ? (STAGES.find(stage => stage.id === c.stage)?.label ?? '未归类') : '';
-  const firstRunId = item.sources?.[0]?.runId, firstRun = firstRunId ? snapshot?.runs?.find(run => run.id === firstRunId) : null;
-  const firstRunLabel = firstRun ? `${firstRun.label} · ${shortTime(firstRun.createdAt)}` : firstRunId ? `轮次 ${firstRunId}` : '';
+  const firstRunId = item.sources?.[0]?.runId;
+  const firstRunLabel = firstRunId ? formatRunReference(firstRunId) : '';
   const ratingTag = c ? formatRating(c.rating, false) : '';
   const who = c ? `${c.name}${ratingTag ? ` · ${ratingTag}` : ''}` : (subjects[0]?.name || subjects[0]?.role || '工作区事项');
   const roleBase = [...new Set(subjects.map(s => s.role || '岗位待确认'))].join(' / ') || (item.associationStatus === 'workspace' || item.context?.scope === 'workspace' ? '工作区事项' : '岗位待确认');
   const rawScope = item.decision?.scope || item.identity?.scope || '';
-  const cleanScope = rawScope && (rawScope !== '历史收据待核对' || item.effectiveState === 'history_review') ? rawScope : '';
+  const cleanScope = rawScope && (!isLegacyHistoryScope(rawScope) || item.effectiveState === 'history_review') ? formatDecisionScope(rawScope) : '';
   const scopePart = cleanScope && cleanScope !== roleBase ? cleanScope : '';
   const pillText = item.blocking && item.effectiveState === 'open' ? '阻塞下一步 · 待确认' : item.state === 'decided' && item.followUp?.status && item.followUp.status !== 'none' ? `${DECISION_STATES[item.effectiveState]} · 待下一轮执行` : DECISION_STATES[item.effectiveState];
   const tone = item.blocking && item.effectiveState === 'open' ? 'urgent' : item.effectiveState === 'open' ? 'warn' : item.effectiveState;
@@ -737,7 +742,7 @@ function decisionDetail(item, { inline = false } = {}) {
   for (const [label, value] of brief.facts) { const box = node('div', 'triage-fact-box'); box.append(node('span', 'fact-label', label), node('span', 'fact-value', value)); factGrid.append(box); }
   callout.append(node('span', 'callout-label', '核实依据与决策背景'), node('p', 'workspace-detail-reason', brief.background || '来源轮次未附文字摘要，可展开下方来源记录或打开原始档案核对。'), ...brief.notices.map(n => node('p', 'workspace-overview-note', n)));
   body.append(factGrid, callout);
-  if (item.decision) { const rec = node('div', 'decision-recorded-box'); rec.append(node('span', 'callout-label', '已记录结论'), node('p', 'workspace-detail-answer', item.decision.text), node('p', 'workspace-overview-caption', `适用范围：${item.decision.scope} · ${shortTime(item.decision.recordedAt)}`)); body.append(rec); }
+  if (item.decision) { const rec = node('div', 'decision-recorded-box'); rec.append(node('span', 'callout-label', '已记录结论'), node('p', 'workspace-detail-answer', item.decision.text), node('p', 'workspace-overview-caption', `适用范围：${formatDecisionScope(item.decision.scope)} · ${shortTime(item.decision.recordedAt)}`)); body.append(rec); }
   const archiveBar = subjectLinks(item); if (archiveBar) body.append(archiveBar);
   if (item.actions.length) body.append(node('h4', '', '后续动作'), decisionActions(item.actions));
   const evidence = [...new Set(item.history.map(entry => entry.evidence).filter(Boolean))];
@@ -747,10 +752,10 @@ function decisionDetail(item, { inline = false } = {}) {
   }
   const sources = workspaceDisclosure(`sources:${item.id}`, '来源与记录信息', 'workspace-decision-sources');
   sources.append(decisionFacts([['首次提出', time(item.createdAt)], ['最近更新', time(item.updatedAt)]]));
-  if (item.decision) sources.append(decisionFacts([['决定范围', item.decision.scope], ['决定时间', time(item.decision.recordedAt)], ...(item.decision.authority ? [['授权依据', item.decision.authority]] : []), ...(item.decision.expiresAt ? [['有效至', time(item.decision.expiresAt)]] : [])]));
+  if (item.decision) sources.append(decisionFacts([['决定范围', formatDecisionScope(item.decision.scope)], ['决定时间', time(item.decision.recordedAt)], ...(item.decision.authority ? [['授权依据', item.decision.authority]] : []), ...(item.decision.expiresAt ? [['有效至', time(item.decision.expiresAt)]] : [])]));
   for (const source of item.sources) {
-    const row = node('div', 'workspace-source'), run = snapshot?.runs?.find(value => value.id === source.runId);
-    row.append(workspaceRunLink(source.runId, run ? `${run.label} · ${shortTime(run.createdAt)}` : `来源轮次 ${source.runId}`), node('span', 'workspace-overview-caption', `记录于 ${time(source.recordedAt)}`));
+    const row = node('div', 'workspace-source');
+    row.append(workspaceRunLink(source.runId, formatRunReference(source.runId)), node('span', 'workspace-overview-caption', `记录于 ${time(source.recordedAt)}`));
     sources.append(row);
   }
   if (!item.sources.length) sources.append(node('p', 'workspace-overview-caption', '未关联来源轮次。'));
@@ -761,7 +766,7 @@ function decisionDetail(item, { inline = false } = {}) {
     for (const [k, v] of [['原因', entry.reason], ['依据', entry.evidence], ['暂缓至', entry.snoozedUntil && time(entry.snoozedUntil)]]) if (v) row.append(node('p', '', `${k}：${v}`));
     if (entry.decision) row.append(decisionAnswer(entry.decision));
     if (entry.actions.length) row.append(decisionActions(entry.actions));
-    if (entry.source) row.append(workspaceRunLink(entry.source.runId, `来源轮次 ${entry.source.runId}`));
+    if (entry.source) row.append(workspaceRunLink(entry.source.runId, formatRunReference(entry.source.runId)));
     entries.append(row);
   }
   if (!item.history.length) entries.append(node('li', 'workspace-overview-caption', '尚未记录处理历史。'));
@@ -1168,7 +1173,7 @@ function closeWorkspaceDrawer(restoreFocus = true) {
   if (restoreFocus) {
     let target = drawerState.returnFocus;
     if (target && !target.isConnected) {
-      const list = byId({ stage: 'candidate-list', search: 'candidate-search-list', results: 'result-list' }[origin?.source]);
+      const list = byId({ stage: 'candidate-list', results: 'result-list' }[origin?.source]);
       if (list) target = [...list.querySelectorAll('button')].find(button => button.dataset.candidate === origin.candidateId || (target.dataset.resultFocus && button.dataset.resultFocus === target.dataset.resultFocus));
       else if (target.dataset.subject) target = [...byId('assistant').querySelectorAll('[data-subject]')].find(button => button.dataset.subject === target.dataset.subject);
       else { const row = target.closest('[data-event]'); target = [...byId('assistant').querySelectorAll('[data-event]')].find(item => row && item.dataset.event === row.dataset.event)?.querySelector('button'); }
@@ -1356,7 +1361,6 @@ function renderWorkspaceFollowing() {
 }
 
 function chooseWorkspaceRole(name) {
-  if (byId('candidate-query').value) clearCandidateSearch(false);
   if (candidateOrigin?.source === 'stage') closeCandidate();
   rolePreferences.scope = 'following'; rolePreferences.role = name; roleRangeMessage = '';
   persistRolePreferences();
@@ -1495,7 +1499,7 @@ function renderCandidateOrdering() {
   if (signature === appliedCandidateActivity) return;
   appliedCandidateActivity = signature;
   if (!snapshot) return;
-  renderStages(); renderCandidateSearch();
+  renderStages();
 }
 
 function candidateListRow(candidate, origin, existing = null) {
@@ -1578,52 +1582,9 @@ function bindCandidateRoving(key, list, prevStop, focusedId) {
   }
 }
 
-function renderCandidateSearch() {
-  const query = byId('candidate-query').value;
-  const searching = query.trim().length > 0;
-  const results = byId('candidate-search-results');
-  byId('role-blocks').hidden = searching && !layoutState.editing;
-  text('role-browser-title', searching ? '全工作区搜索结果' : '岗位与人选');
-  results.hidden = !searching;
-  byId('clear-candidate-search').hidden = !query.length;
-  if (!searching) return;
-  const matches = activityOrder(snapshot ? searchCandidates(snapshot, query) : null);
-  const shown = matches?.slice(0, candidateSearchLimit) ?? [];
-  text('candidate-search-status', matches === null ? '候选台账尚未成功读取，匹配人数未知。' : `找到 ${matches.length} 条候选记录 · 已显示 ${shown.length} 条`);
-  const stale = workspaceBlocked ? '工作区连接已变化，以下保留上次搜索记录，请重新打开看板。' : disconnected ? '连接断开，以下搜索结果来自上次读取的台账。' : snapshot?.sources.ledger.status === 'stale' ? '以下搜索结果沿用上次候选记录（陈旧）。' : '';
-  text('candidate-search-stale', stale); byId('candidate-search-stale').hidden = !stale;
-  const more = byId('show-more-candidates');
-  more.hidden = matches === null || shown.length === matches.length;
-  const list = byId('candidate-search-list');
-  const signature = JSON.stringify([matches === null, shown.map(candidate => [candidate.id, candidate.name, candidate.role, candidate.rawRole, candidate.stage, candidate.rating, candidateStatus(candidate), candidateActivityMap().get(candidate.id) ?? null])]);
-  if (list.dataset.content === signature) return;
-  list.dataset.content = signature;
-  const focused = list.contains(document.activeElement) ? document.activeElement : null;
-  const focusedId = focused?.closest?.('[data-candidate]')?.dataset.candidate ?? null;
-  const prevStop = candidateRoving.search.inst?.get().tabStop ?? focusedId;
-  cleanupCandidateRoving('search');
-  const previous = new Map([...list.children].map(item => [item.dataset.candidate, item]));
-  const items = shown.map(candidate => candidateListRow(candidate, 'search', previous.get(candidate.id)));
-  if (!items.length) items.push(node('li', 'empty-state', matches === null ? '等待成功读取台账后再显示匹配结果。' : '未找到匹配的人选，请尝试完整姓名或部分姓名。'));
-  for (const item of previous.values()) if (!items.includes(item)) item.remove();
-  let position = list.firstElementChild;
-  for (const item of items) { if (item !== position) list.insertBefore(item, position); position = item.nextElementSibling; }
-  bindCandidateRoving('search', list, prevStop, focusedId);
-  if (focused && !focusedId && document.activeElement !== focused) (focused.isConnected ? focused : byId('candidate-query')).focus({ preventScroll: true });
-}
-
 function changeCandidateSearch() {
-  setWorkspaceNavTarget('roles');
-  candidateSearchLimit = 20;
   if (candidateOrigin) closeCandidate();
-  renderCandidateSearch();
   if (snapshot) renderRunResults(selectedRun());
-}
-
-function clearCandidateSearch(focusInput = true) {
-  byId('candidate-query').value = '';
-  changeCandidateSearch();
-  if (focusInput) byId('candidate-query').focus({ preventScroll: true });
 }
 
 function markdownView(text) {
@@ -2203,7 +2164,7 @@ function renderConfirmations(run, view) {
     history.replaceChildren(...view.history.map(decisionRow));
     const known = new Set(view.linked.map(item => item.id));
     for (const person of resultsState.data ?? []) for (const receipt of person.receipts) if (receipt.attention === 'decision' && !known.has(receipt.decisionId)) {
-      const item = node('li', 'result-receipt'); item.append(node('strong', '', person.name), node('p', '', '历史收据，当前关联待核对'), receiptView(receipt, run)); history.append(item);
+      const item = node('li', 'result-receipt'); item.append(node('strong', '', person.name), node('p', '', '历史处理记录，当前关联待核对'), receiptView(receipt, run)); history.append(item);
     }
     history.dataset.content = signature;
   }
@@ -2258,7 +2219,7 @@ function runObjectLabel(run) {
 
 function renderRuns() {
   const runs = snapshot.runs === null ? null : [...snapshot.runs].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id));
-  const hold = Boolean(overviewReading() || byId('candidate-query').value.trim() || (activeView === 'roles' && (byId('role-query').value.trim() || byId('role-search-disclosure').open || !byId('following-picker').hidden)) || (activeView === 'tasks' && (resultsState.open || byId('steps-detail').open)));
+  const hold = Boolean(overviewReading() || (activeView === 'roles' && (byId('role-query').value.trim() || byId('role-search-disclosure').open || !byId('following-picker').hidden)) || (activeView === 'tasks' && (resultsState.open || byId('steps-detail').open)));
   const choice = selectTask(runs, taskSelection, hold);
   if (hold && taskSelection.mode === 'live' && taskSelection.runId && choice.newerRunId) choice.selection = { mode: 'pinned', runId: taskSelection.runId };
   taskSelection = choice.selection;
@@ -2425,9 +2386,13 @@ function render() {
   const diagnosticSignature = JSON.stringify([snapshot.diagnostics, config]);
   if (diagnostics.dataset.content !== diagnosticSignature) {
     diagnostics.dataset.content = diagnosticSignature;
-    diagnostics.replaceChildren(node('p', '', `兼容配置：${configLabel}${config.updatedAt ? ` · ${time(config.updatedAt)}` : ''}`), ...snapshot.diagnostics.map(item => node('p', '', item.message)), node('p', '', '按姓名＋原岗位计数，同人不同原岗位不自动合并。'));
+    diagnostics.replaceChildren(
+      node('p', '', `自定义映射设置：${configLabel}${config.updatedAt ? ` · ${time(config.updatedAt)}` : ''}`),
+      ...snapshot.diagnostics.flatMap(item => item.technicalDetail ? [node('p', '', item.message), node('p', 'diagnostic-technical-detail', `技术说明：${item.technicalDetail}`)] : [node('p', '', item.message)]),
+      node('p', '', '按人选与投递岗位统计，同一人投递不同岗位分开记录。')
+    );
   }
-  renderRuns(); renderStages(false, view); renderCandidateSearch();
+  renderRuns(); renderStages(false, view);
   renderWorkspaceTasks(); renderWorkspaceOverview(); renderLinkedDecisions();
   if (paletteState.open) renderCommandPalette();
 }
@@ -2518,7 +2483,6 @@ function highlightFuzzyPair(title, subtitle, query) {
 
 function openWorkspaceRole(name) {
   if (drawerState.page) closeWorkspaceDrawer(false);
-  if (byId('candidate-query').value) clearCandidateSearch(false);
   if (candidateOrigin?.source === 'stage') closeCandidate();
   rolePreferences.scope = 'all'; rolePreferences.role = name; roleRangeMessage = '';
   persistRolePreferences();
@@ -2539,12 +2503,13 @@ function buildPaletteItems() {
     const subjects = itemSubjects(item);
     const stateText = DECISION_STATES[item.effectiveState] ?? item.effectiveState;
     const subjectText = subjects.map(s => [s.name, s.role].filter(Boolean).join(' · ')).filter(Boolean).join(' / ');
+    const scopeText = formatDecisionScope(item.identity?.scope || '');
     items.push({
       id: `decision:${item.id}`, kind: 'decision', kindLabel: '事项', stateText, badgeState: item.effectiveState,
       priority: item.effectiveState === 'open' ? 0 : item.effectiveState === 'history_review' ? 1 : 2,
       title: item.title,
-      subtitle: [subjectText, item.identity?.scope].filter(Boolean).join(' · '),
-      searchText: [item.title, ...subjects.flatMap(s => [s.name, s.role, s.rawRole]), stateText, item.reason, item.identity?.scope].filter(Boolean).join(' '),
+      subtitle: [subjectText, scopeText].filter(Boolean).join(' · '),
+      searchText: [item.title, ...subjects.flatMap(s => [s.name, s.role, s.rawRole]), stateText, item.reason, scopeText].filter(Boolean).join(' '),
       run: () => openWorkspaceDecision(item.id)
     });
   }
@@ -2676,7 +2641,7 @@ function openCommandPalette(trigger = document.activeElement) {
   if (paletteState.open) { byId('command-palette-input').focus({ preventScroll: true }); return; }
   paletteState.open = true; paletteState.query = ''; paletteState.activeIndex = 0; paletteState.composing = false;
   paletteState.returnFocus = trigger && trigger.isConnected ? trigger : document.activeElement;
-  byId('open-command-palette').setAttribute('aria-expanded', 'true');
+  for (const id of ['open-command-palette', 'workbench-search-trigger']) byId(id).setAttribute('aria-expanded', 'true');
   const dialog = byId('command-palette'), input = byId('command-palette-input');
   input.value = '';
   if (typeof dialog.showModal === 'function') dialog.showModal();
@@ -2698,7 +2663,7 @@ function closeCommandPalette({ restoreFocus = true } = {}) {
   if (!paletteState.open) return;
   paletteState.open = false; paletteState.composing = false; paletteState.query = '';
   paletteLayerCleanup?.(); paletteLayerCleanup = null;
-  byId('open-command-palette').setAttribute('aria-expanded', 'false');
+  for (const id of ['open-command-palette', 'workbench-search-trigger']) byId(id).setAttribute('aria-expanded', 'false');
   const dialog = byId('command-palette');
   if (dialog.open && typeof dialog.close === 'function') dialog.close();
   else dialog.removeAttribute('open');
@@ -2718,8 +2683,11 @@ const toggleCommandPalette = () => {
   else openCommandPalette(document.activeElement);
 };
 text('command-palette-shortcut', formatShortcut('Mod+K'));
-byId('open-command-palette').setAttribute('aria-keyshortcuts', ariaKeyshortcuts('Mod+K'));
-byId('open-command-palette').addEventListener('click', event => openCommandPalette(event.currentTarget));
+text('workbench-search-shortcut', formatShortcut('Mod+K'));
+for (const id of ['open-command-palette', 'workbench-search-trigger']) {
+  byId(id).setAttribute('aria-keyshortcuts', ariaKeyshortcuts('Mod+K'));
+  byId(id).addEventListener('click', event => openCommandPalette(event.currentTarget));
+}
 byId('command-palette-close').addEventListener('click', () => closeCommandPalette({ restoreFocus: true }));
 byId('command-palette-backdrop').addEventListener('click', () => closeCommandPalette({ restoreFocus: true }));
 byId('command-palette').addEventListener('cancel', event => { event.preventDefault(); closeCommandPalette({ restoreFocus: true }); });
@@ -2792,17 +2760,6 @@ byId('unknown-roles-link').addEventListener('click', () => {
 });
 byId('close-unknown-roles').addEventListener('click', () => {
   byId('unknown-roles').hidden = true; byId('unknown-roles-link').focus({ preventScroll: true });
-});
-byId('candidate-query').addEventListener('input', changeCandidateSearch);
-byId('candidate-query').addEventListener('keydown', event => {
-  if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); clearCandidateSearch(); }
-});
-byId('clear-candidate-search').addEventListener('click', clearCandidateSearch);
-byId('show-more-candidates').addEventListener('click', () => {
-  const firstNew = activityOrder(searchCandidates(snapshot, byId('candidate-query').value))?.[candidateSearchLimit]?.id;
-  candidateSearchLimit += 20;
-  renderCandidateSearch();
-  [...byId('candidate-search-list').querySelectorAll('button')].find(button => button.dataset.candidate === firstNew)?.focus({ preventScroll: true });
 });
 byId('role-query').addEventListener('input', () => { if (snapshot) { const view = renderRoleControls(); renderStages(false, view); } });
 byId('role-search-disclosure').addEventListener('toggle', () => {
@@ -2894,7 +2851,6 @@ window.addEventListener('popstate', () => {
   const selection = readTaskURL();
   chooseTask(selection, selectionMessage);
   navigateWorkspace(selection.mode === 'pinned' ? 'tasks' : 'overview');
-  renderCandidateSearch();
 });
 byId('steps-detail').addEventListener('toggle', () => { byId('steps-summary').textContent = byId('steps-detail').open ? '收起全部步骤' : '查看全部步骤'; });
 byId('show-all-stage-candidates').addEventListener('click', () => {
@@ -2916,16 +2872,30 @@ byId('collapse-stage').addEventListener('click', () => {
   (stageButtons.get(previous) ?? byId('show-all-stage-candidates')).focus({ preventScroll: true });
 });
 
+const THEME_STORAGE_KEY = 'recruiting-board:theme:v1';
 const themeButton = byId('theme');
-function setTheme(dark) {
-  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+function readSavedTheme() {
+  try {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    return saved === 'dark' || saved === 'light' ? saved : null;
+  } catch {
+    return null;
+  }
+}
+function setTheme(dark, { persist = false } = {}) {
+  const mode = dark ? 'dark' : 'light';
+  document.documentElement.dataset.theme = mode;
   const label = dark ? '切换浅色主题' : '切换深色主题';
   themeButton.setAttribute('aria-pressed', String(dark));
   themeButton.setAttribute('aria-label', label);
   themeButton.title = label;
+  if (persist) {
+    try { localStorage.setItem(THEME_STORAGE_KEY, mode); } catch {}
+  }
 }
-setTheme(window.matchMedia('(prefers-color-scheme: dark)').matches);
-themeButton.addEventListener('click', () => setTheme(document.documentElement.dataset.theme !== 'dark'));
+const savedTheme = readSavedTheme();
+setTheme(savedTheme ? savedTheme === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches);
+themeButton.addEventListener('click', () => setTheme(document.documentElement.dataset.theme !== 'dark', { persist: true }));
 
 function blockWorkspace() {
   workspaceBlocked = true; snapshotController.suspend(); overviewController.suspend();
@@ -2939,7 +2909,6 @@ function blockWorkspace() {
   const reopen = node('a', 'text-button', '重新打开看板'); reopen.href = '/';
   alerts.replaceChildren(node('p', '', initialWorkspace !== null && !/^[a-f0-9]{64}$/i.test(initialWorkspace) ? '工作区链接格式无效，请重新打开看板。' : '服务已指向其他工作区，请重新打开；当前保留上次记录。'), reopen);
   byId('refresh-board').disabled = true; byId('save-role').disabled = true;
-  renderCandidateSearch();
   renderWorkspaceFollowing();
   renderWorkspaceTasks(); renderWorkspaceOverview(); renderRunHighlights(selectedRun()); renderLinkedDecisions();
 }
@@ -3002,7 +2971,6 @@ const snapshotController = createSnapshotController({
       text('current-step', '任务状态未知'); text('task-reason', '无法连接本机看板，等待恢复读取。');
       byId('task-reason').hidden = false;
       renderConfirmations(null, confirmationView(null));
-      renderCandidateSearch();
       renderWorkspaceFollowing();
       renderWorkspaceTasks(); renderWorkspaceOverview();
       text('run-context', '进度未知，等待恢复读取。'); text('ledger-state', '候选记录数未知，等待恢复读取。');

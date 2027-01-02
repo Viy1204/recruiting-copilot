@@ -40,15 +40,16 @@ function highlight(id, extra = {}) {
   };
 }
 
-async function page(t, { decisions = [], highlights = [], overviewStatus = 'ok', rows = [], pinned = false, nativeDialog = false, candidateActivity = [], deferOverview = false, preview = null, workbenchWidth = null } = {}) {
+async function page(t, { decisions = [], highlights = [], overviewStatus = 'ok', rows = [], pinned = false, nativeDialog = false, candidateActivity = [], deferOverview = false, preview = null, workbenchWidth = null, contextText = null, configSource = null, prefersDark = true, savedTheme = null, blockStorage = false } = {}) {
   const run = model.createRun({ id: 'current', workflow: 'daily', now: earlier });
   const older = model.createRun({ id: 'older', workflow: 'resume-review', now: '2026-11-03T03:00:00.000Z' });
   const runs = new Map([[run.id, run], [older.id, older]]);
   const snapshot = model.buildSnapshot({
     workspace: '合成工作台验收', generatedAt: now,
     ledger: { status: 'ok', text: [model.LEDGER_COLUMNS.join(','), '1,合成人选,测试在招岗,,A,已回复,测试来源,,', '2,合成人选,测试历史岗,,B,面试中,测试来源,,', '3,合成乙,台账旧称,,C,待初筛,测试来源,,', '4,合成长姓名用于验证名单阅读,测试在招岗,,A,待初筛,测试来源,,', ...rows].join('\n') + '\n', updatedAt: now },
-    context: { status: 'ok', text: '## 在招岗位与优先级\n\n| 岗位 | 优先级 | 状态 |\n|---|---|---|\n| 测试在招岗 | P0 | 在招 |\n| 测试历史岗 | P1 | 已关闭 |\n', updatedAt: now },
-    runFiles: { status: 'ok', files: [] }
+    context: { status: 'ok', text: contextText ?? '## 在招岗位与优先级\n\n| 岗位 | 优先级 | 状态 |\n|---|---|---|\n| 测试在招岗 | P0 | 在招 |\n| 测试历史岗 | P1 | 已关闭 |\n', updatedAt: now },
+    runFiles: { status: 'ok', files: [] },
+    ...(configSource ? { config: configSource } : {})
   });
   snapshot.workspaceKey = key; snapshot.runs = [...runs.values()].map(model.runSummary);
   const overview = {
@@ -76,7 +77,14 @@ async function page(t, { decisions = [], highlights = [], overviewStatus = 'ok',
       setTimeout(() => this.dispatchEvent(new w.Event('close')), 0);
     };
   }
-  w.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+  if (savedTheme !== null) w.localStorage.setItem('recruiting-board:theme:v1', savedTheme);
+  if (blockStorage) {
+    Object.defineProperty(w, 'localStorage', {
+      configurable: true,
+      get() { throw new Error('storage blocked'); }
+    });
+  }
+  w.matchMedia = () => ({ matches: prefersDark, addEventListener() {}, removeEventListener() {} });
   w.HTMLElement.prototype.scrollIntoView = function (opts) { const key = this.id || this.dataset.decision || this.className; scrolls.push(key); scrollCalls.push({ key, opts: opts ? { ...opts } : undefined }); };
   w.HTMLElement.prototype.getClientRects = function () { return visible(this) ? [{}] : []; };
   w.Element.prototype.checkVisibility ??= function () { return visible(this); };
@@ -194,7 +202,7 @@ test('没有当前待回答时直接显示历史待核对，正常空、未接�
   assert.equal(failed.$('#retry-workspace-overview').hidden, false);
 });
 
-test('名单默认显示当前范围，阶段点击可见，姓名搜索跨历史岗位且不扩展成岗位匹配', async t => {
+test('名单默认显示当前范围，阶段点击可见，全局搜索跨历史岗位且关闭后保持原阶段', async t => {
   const p = await page(t);
   await navigate(p, 'roles');
   assert.equal(visible(p.$('#candidate-detail')), true);
@@ -203,14 +211,14 @@ test('名单默认显示当前范围，阶段点击可见，姓名搜索跨历�
   assert.equal(p.all('#candidate-list > [data-candidate]').length, 1);
   assert.equal(p.w.document.activeElement, p.$('#detail-title'));
   assert.ok(p.scrolls.includes('detail-title'));
-  p.input('#candidate-query', '合成人选'); await settle();
-  assert.equal(p.all('#candidate-search-list > [data-candidate]').length, 2);
-  assert.match(p.$('#candidate-search-list').textContent, /测试历史岗/);
+  p.$('#workbench-search-trigger').click(); await settle();
+  assert.equal(p.$('#command-palette').open, true);
+  p.input('#command-palette-input', '合成人选'); await settle();
+  const matches = p.all('#command-palette-list [role="option"][data-palette-kind="candidate"]');
+  assert.equal(matches.length, 2);
+  assert.match(p.$('#command-palette-list').textContent, /测试历史岗/);
   assert.equal(new URL(p.w.location.href).searchParams.has('query'), false);
-  p.input('#candidate-query', '测试在招岗'); await settle();
-  assert.equal(p.all('#candidate-search-list > [data-candidate]').length, 0);
-  assert.match(p.$('#candidate-search-list').textContent, /未找到匹配的人选/);
-  p.$('#clear-candidate-search').click(); await settle();
+  p.$('#command-palette-close').click(); await settle();
   assert.equal(p.$('#stage-talking').getAttribute('aria-expanded'), 'true');
   assert.equal(p.all('#candidate-list > [data-candidate]').length, 1);
 });
@@ -313,20 +321,20 @@ test('阅读面板细节时保留可信内容、提示真实更新，新任务�
   assert.equal(p.$('#run').value, 'newer');
 });
 
-test('三视图共享导航但不重置查询与固定轮次，切换主题仍保留原人岗身份', async t => {
+test('三视图共享导航但不重置筛选与固定轮次，切换主题仍保留原人岗身份', async t => {
   const p = await page(t, { pinned: true });
   assert.equal(visible(p.$('#tasks')), true);
   assert.equal(p.$('#pin-run').getAttribute('aria-pressed'), 'true');
   p.select('#run', 'older');
-  await navigate(p, 'roles'); p.input('#candidate-query', '合成人选'); await settle();
+  await navigate(p, 'roles'); p.$('[data-scope="all"]').click(); await settle();
   await navigate(p, 'overview'); await navigate(p, 'roles');
-  assert.equal(p.$('#candidate-query').value, '合成人选');
-  assert.equal(p.all('#candidate-search-list > [data-candidate]').length, 2);
+  assert.equal(p.$('[data-scope="all"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(p.all('#candidate-list > [data-candidate]').length, 4);
   assert.equal(p.$('#run').value, 'older');
   assert.equal(new URL(p.w.location.href).searchParams.get('run'), 'older');
   p.$('#theme').click();
   assert.equal(p.w.document.documentElement.dataset.theme, 'light');
-  assert.equal(new Set(p.all('#candidate-search-list > [data-candidate]').map(row => row.dataset.candidate)).size, 2);
+  assert.equal(new Set(p.all('#candidate-list > [data-candidate]').map(row => row.dataset.candidate)).size, 4);
   await navigate(p, 'tasks'); p.$('#follow-live').click(); await settle();
   assert.equal(p.$('#run').value, 'current');
   assert.equal(new URL(p.w.location.href).searchParams.has('run'), false);
@@ -377,11 +385,12 @@ test('名单按最近已核实进展倒序，先排序后分页，阶段、岗�
   p.select('#role', ''); await settle();
   assert.deepEqual(ids('#candidate-list').slice(0, 3), [batch, longName, history]);
   assert.equal(rowOf('#candidate-list', history).querySelector('.candidate-activity-value').textContent, '2026-11-04 · 档案事件');
-  p.input('#candidate-query', '合成'); await settle();
-  assert.deepEqual(ids('#candidate-search-list').slice(0, 3), [batch, longName, history]);
-  assert.equal(rowOf('#candidate-search-list', history).querySelector('.candidate-activity-value').textContent, '2026-11-04 · 档案事件');
-  p.input('#candidate-query', '合成人选'); await settle();
-  assert.deepEqual(ids('#candidate-search-list'), [history, active]);
+  p.$('#workbench-search-trigger').click(); await settle();
+  p.input('#command-palette-input', '合成人选'); await settle();
+  const paletteCandidates = p.all('#command-palette-list [role="option"][data-palette-kind="candidate"]').map(el => el.textContent);
+  assert.equal(paletteCandidates.length, 2);
+  assert.match(paletteCandidates[0], /测试历史岗/);
+  assert.match(paletteCandidates[1], /测试在招岗/);
 });
 
 test('首页可信的日期级邀约也在人选名单靠前，名单与搜索不补造时分', async t => {
@@ -399,10 +408,11 @@ test('首页可信的日期级邀约也在人选名单靠前，名单与搜索�
   assert.equal(row.querySelector('.candidate-activity-value').textContent, '2026-11-05 · 档案事件');
   const unknown = p.all('#candidate-list > [data-candidate]').find(item => item.dataset.candidate === candidateId);
   assert.equal(unknown.querySelector('.candidate-activity-value').textContent, '无可核实时间');
-  p.input('#candidate-query', '合成'); await settle();
-  const match = p.$('#candidate-search-list > [data-candidate]');
-  assert.equal(match.dataset.candidate, invited);
-  assert.equal(match.querySelector('.candidate-activity-value').textContent, '2026-11-05 · 档案事件');
+  p.$('#workbench-search-trigger').click(); await settle();
+  const firstCandidate = p.$('#command-palette-list [role="option"][data-palette-kind="candidate"]');
+  assert.match(firstCandidate.textContent, /合成长姓名用于验证名单阅读/);
+  p.input('#command-palette-input', '合成'); await settle();
+  assert.match(p.$('#command-palette-list').textContent, /合成长姓名用于验证名单阅读/);
 });
 
 test('时间来源异常且活动数组未变时在人选页提示上次记录，恢复后清除且名单与焦点稳定', async t => {
@@ -431,24 +441,21 @@ test('时间来源异常且活动数组未变时在人选页提示上次记录�
   assert.equal(visible(notice()), false);
   assert.equal(notice().textContent, '');
   assert.equal(p.w.document.activeElement, trigger);
-  p.input('#candidate-query', '合成'); await settle();
-  const searchRows = p.all('#candidate-search-list > [data-candidate]'), searchTrigger = searchRows[0].querySelector('button');
-  searchTrigger.focus(); p.w.scrollTo(0, 260);
   const originalFetch = p.w.fetch;
   p.w.fetch = (resource, init) => new URL(resource, p.w.location.href).pathname === '/api/workspace/overview' ? Promise.reject(new Error('进展时间源暂不可读')) : originalFetch(resource, init);
   await p.refresh();
   assert.equal(visible(notice()), true);
   assert.match(notice().textContent, /上次.*记录/);
   assert.match(notice().textContent, /来源待核验/);
-  assert.deepEqual(p.all('#candidate-search-list > [data-candidate]'), searchRows);
-  assert.equal(p.w.document.activeElement, searchTrigger);
+  assert.deepEqual(p.all('#candidate-list > [data-candidate]'), rows);
+  assert.equal(p.w.document.activeElement, trigger);
   assert.equal(p.w.scrollY, 260);
   p.w.fetch = originalFetch;
   await p.refresh();
   assert.equal(visible(notice()), false);
   assert.equal(notice().textContent, '');
-  assert.deepEqual(p.all('#candidate-search-list > [data-candidate]'), searchRows);
-  assert.equal(p.w.document.activeElement, searchTrigger);
+  assert.deepEqual(p.all('#candidate-list > [data-candidate]'), rows);
+  assert.equal(p.w.document.activeElement, trigger);
 });
 
 test('人选页先到时索引到达即初次排序，阅读中的后续更新保持顺序并可显式应用', async t => {
@@ -481,60 +488,59 @@ test('人选页先到时索引到达即初次排序，阅读中的后续更新�
   assert.equal(p.w.document.activeElement, p.$('#workspace-drawer-title'));
 });
 
-test('名单与姓名搜索阅读时更新入口在当前视图可见，主动显示后应用新排序', async t => {
+test('名单阅读时更新入口在当前视图可见，主动显示后应用新排序', async t => {
   const first = candidateId, recent = JSON.stringify(['合成长姓名用于验证名单阅读', '测试在招岗']);
-  for (const search of [false, true]) {
-    const p = await page(t, { candidateActivity: [
-      { candidateId: recent, at: '2026-11-05T02:00:00.000Z', precision: 'instant', sourceKind: 'archive' },
-      { candidateId: first, at: '2026-11-04T03:00:00.000Z', precision: 'instant', sourceKind: 'result' }
-    ] });
-    await navigate(p, 'roles');
-    if (search) { p.input('#candidate-query', '合成'); await settle(); }
-    const list = search ? '#candidate-search-list' : '#candidate-list';
-    const ids = () => p.all(`${list} > [data-candidate]`).map(row => row.dataset.candidate);
-    const trigger = p.$(`${list} button`); trigger.focus(); p.w.scrollTo(0, 260);
-    const before = ids();
-    p.overview.candidateActivity = [
-      { candidateId: recent, at: '2026-11-05T02:00:00.000Z', precision: 'instant', sourceKind: 'archive' },
-      { candidateId: first, at: '2026-11-05T03:00:00.000Z', precision: 'instant', sourceKind: 'result' }
-    ];
-    await p.refresh();
-    assert.deepEqual(ids(), before);
-    assert.equal(p.w.document.activeElement, trigger);
-    assert.equal(p.w.scrollY, 260);
-    assert.equal(p.$('#workspace-drawer').open, false);
-    assert.ok(visible(p.$('#candidate-reading-notice')));
-    const update = p.$('#candidate-apply-updates');
-    assert.ok(visible(update));
-    update.click(); await settle();
-    assert.deepEqual(ids().slice(0, 2), [first, recent]);
-    assert.equal(p.$('#candidate-reading-notice').hidden, true);
-    assert.equal(p.w.document.activeElement, p.$('#candidates-heading'));
-    assert.equal(p.w.scrollY, 260);
-    assert.ok(p.requests.every(request => request.method === 'GET'));
-  }
+  const p = await page(t, { candidateActivity: [
+    { candidateId: recent, at: '2026-11-05T02:00:00.000Z', precision: 'instant', sourceKind: 'archive' },
+    { candidateId: first, at: '2026-11-04T03:00:00.000Z', precision: 'instant', sourceKind: 'result' }
+  ] });
+  await navigate(p, 'roles');
+  const ids = () => p.all('#candidate-list > [data-candidate]').map(row => row.dataset.candidate);
+  const trigger = p.$('#candidate-list button'); trigger.focus(); p.w.scrollTo(0, 260);
+  const before = ids();
+  p.overview.candidateActivity = [
+    { candidateId: recent, at: '2026-11-05T02:00:00.000Z', precision: 'instant', sourceKind: 'archive' },
+    { candidateId: first, at: '2026-11-05T03:00:00.000Z', precision: 'instant', sourceKind: 'result' }
+  ];
+  await p.refresh();
+  assert.deepEqual(ids(), before);
+  assert.equal(p.w.document.activeElement, trigger);
+  assert.equal(p.w.scrollY, 260);
+  assert.equal(p.$('#workspace-drawer').open, false);
+  assert.ok(visible(p.$('#candidate-reading-notice')));
+  const update = p.$('#candidate-apply-updates');
+  assert.ok(visible(update));
+  update.click(); await settle();
+  assert.deepEqual(ids().slice(0, 2), [first, recent]);
+  assert.equal(p.$('#candidate-reading-notice').hidden, true);
+  assert.equal(p.w.document.activeElement, p.$('#candidates-heading'));
+  assert.equal(p.w.scrollY, 260);
+  assert.ok(p.requests.every(request => request.method === 'GET'));
 });
 
-test('同名异岗的搜索入口分别读取原身份，关闭后回到该条搜索记录', async t => {
+test('同名异岗的人选入口分别读取原身份，关闭后回到该条记录', async t => {
   const p = await page(t);
-  p.input('#candidate-query', '合成人选'); await settle();
+  await navigate(p, 'roles');
+  p.$('[data-scope="all"]').click(); await settle();
   const id = JSON.stringify(['合成人选', '测试历史岗']);
-  const row = p.all('#candidate-search-list > [data-candidate]').find(element => element.dataset.candidate === id);
+  const row = p.all('#candidate-list > [data-candidate]').find(element => element.dataset.candidate === id);
   const trigger = row.querySelector('button'); trigger.focus(); p.w.scrollTo(0, 240); trigger.click(); await settle();
   const request = p.requests.filter(request => request.url.pathname === '/api/candidates/detail').at(-1);
   assert.equal(request.url.searchParams.get('candidate'), id);
   assert.match(p.$('#record-content').textContent, /测试历史岗/);
   p.$('#workspace-drawer-close').click(); await settle();
-  assert.equal(p.$('#candidate-query').value, '合成人选');
-  assert.equal(p.all('#candidate-search-list > [data-candidate]').length, 2);
   assert.equal(p.w.document.activeElement, trigger);
   assert.equal(p.w.scrollY, 240);
 });
 
 test('关闭后立即打开另一份资料，迟到的原生 close 不关闭新面板，真正关闭仍清理资料并恢复焦点', async t => {
   const p = await page(t, { nativeDialog: true });
-  p.input('#candidate-query', '合成人选'); await settle();
-  const [first, second] = p.all('#candidate-search-list .candidate-row button');
+  await navigate(p, 'roles');
+  p.$('[data-scope="all"]').click(); await settle();
+  const activeId = JSON.stringify(['合成人选', '测试在招岗']);
+  const historyId = JSON.stringify(['合成人选', '测试历史岗']);
+  const first = p.all('#candidate-list .candidate-row button').find(btn => btn.dataset.candidate === activeId);
+  const second = p.all('#candidate-list .candidate-row button').find(btn => btn.dataset.candidate === historyId);
   second.focus(); second.click(); await settle();
   const dialog = p.$('#workspace-drawer');
   assert.equal(dialog.open, true);
@@ -790,7 +796,8 @@ test('星级与文本评级不附加级字，已关闭历史事项隐藏历史�
   assert.match(p.$('[data-decision="legacy-closed"] .triage-row-role').textContent, /^测试在招岗$/);
   p.$('[data-decision="legacy-closed"] [data-triage-row]').click(); await settle();
   assert.doesNotMatch(p.$('#triage-inspector .triage-fact-grid').textContent, /历史收据待核对/);
-  assert.match(p.$('[data-decision="legacy-review"] .triage-row-role').textContent, /历史收据待核对/);
+  assert.match(p.$('[data-decision="legacy-review"] .triage-row-role').textContent, /历史记录待核对/);
+  assert.doesNotMatch(p.$('[data-decision="legacy-review"] .triage-row-role').textContent, /收据/);
 });
 
 test('Mod+K 唤醒快速跳转，支持多词模糊召回与 mark 高亮且不写入 URL 或 localStorage', async t => {
@@ -966,17 +973,6 @@ test('候选名单与搜索结果采用单 Tab 停靠点与 ArrowDown/ArrowUp �
   await settle();
   assert.equal(p.w.document.activeElement, stageButtons[0]);
   assert.equal(stageButtons[0].getAttribute('tabindex'), '0');
-
-  p.input('#candidate-query', '合成人');
-  await settle();
-  const searchButtons = p.all('#candidate-search-list .candidate-list-button');
-  assert.equal(searchButtons.length, 8);
-  assert.equal(searchButtons.filter(b => b.getAttribute('tabindex') === '0').length, 1);
-  searchButtons[0].focus();
-  searchButtons[0].dispatchEvent(new p.w.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
-  await settle();
-  assert.equal(p.w.document.activeElement, searchButtons[1]);
-  assert.equal(searchButtons[1].getAttribute('tabindex'), '0');
 });
 
 test('总览将近期进展置于待你关注之前，全部事项支持展开与二次点击收起并恢复原筛选', async t => {
@@ -1027,4 +1023,92 @@ test('总览将近期进展置于待你关注之前，全部事项支持展开�
   assert.equal(mixed.$('#workspace-all-decisions').getAttribute('aria-expanded'), 'false');
   assert.equal(mixed.$('[data-overview-filter="followUp"]').getAttribute('aria-pressed'), 'true');
   assert.equal(mixed.all('#workspace-decision-list [data-decision]').length, 1);
+});
+
+test('顶部告警不暴露 CLI 命令与内部术语，技术说明仅收敛在折叠数据详情内', async t => {
+  const annotatedAndTruncated = [
+    '## 在招岗位与优先级',
+    '',
+    '| 岗位 | 优先级 | 状态 |',
+    '|---|---|---|',
+    '| 测试在招岗 | P0 | 在招（2026-11-09 恢复） |',
+    '',
+    '| 测试历史岗 | P1 | 已关闭 |'
+  ].join('\n');
+  const p = await page(t, {
+    contextText: annotatedAndTruncated,
+    configSource: { status: 'error' },
+    decisions: [decision('d-missing-run', 'open')]
+  });
+  const alertsText = p.$('#alerts').textContent;
+  assert.equal(p.$('#alerts').hidden, false);
+  assert.doesNotMatch(alertsText, /workspace\.mjs migrate/);
+  assert.doesNotMatch(alertsText, /兼容配置/);
+  assert.match(alertsText, /自定义映射设置/);
+
+  const diagnosticsText = p.$('#source-diagnostics').textContent;
+  assert.match(diagnosticsText, /workspace\.mjs migrate/);
+  assert.match(diagnosticsText, /自定义映射设置/);
+  assert.doesNotMatch(diagnosticsText, /兼容配置/);
+  assert.doesNotMatch(diagnosticsText, /姓名＋原岗位计数/);
+
+  const fullBody = p.w.document.body.textContent;
+  assert.doesNotMatch(fullBody, /收据/);
+  assert.doesNotMatch(fullBody, /兼容配置/);
+  assert.doesNotMatch(fullBody, /姓名＋原岗位计数/);
+});
+
+test('从总览或执行记录触发全局搜索保持当前视图不变，#role-query 仅在岗位与人选内筛选岗位', async t => {
+  const p = await page(t, { decisions: [decision('d-1')] });
+  assert.equal(visible(p.$('#assistant')), true);
+  p.$('#workbench-search-trigger').click(); await settle();
+  assert.equal(p.$('#command-palette').open, true);
+  assert.equal(visible(p.$('#assistant')), true);
+  assert.equal(visible(p.$('#role-browser')), false);
+  p.input('#command-palette-input', '合成人选'); await settle();
+  assert.equal(visible(p.$('#assistant')), true);
+  assert.equal(visible(p.$('#role-browser')), false);
+  p.$('#command-palette-close').click(); await settle();
+
+  await navigate(p, 'tasks');
+  assert.equal(visible(p.$('#tasks')), true);
+  p.$('#workbench-search-trigger').click(); await settle();
+  assert.equal(p.$('#command-palette').open, true);
+  assert.equal(visible(p.$('#tasks')), true);
+  assert.equal(visible(p.$('#role-browser')), false);
+  p.$('#command-palette-close').click(); await settle();
+
+  await navigate(p, 'roles');
+  p.$('[data-scope="all"]').click(); await settle();
+  p.$('#role-search-disclosure').open = true;
+  p.input('#role-query', '历史'); await settle();
+  const options = [...p.$('#role').options].map(opt => opt.value);
+  assert.ok(options.includes('测试历史岗'));
+  assert.ok(!options.includes('测试在招岗'));
+  assert.equal(visible(p.$('#role-browser')), true);
+});
+
+test('主题切换持久化到 localStorage，刷新后恢复并在存储缺失或被禁用时优雅降级', async t => {
+  const p1 = await page(t, { prefersDark: false });
+  assert.equal(p1.w.document.documentElement.dataset.theme, 'light');
+  assert.equal(p1.w.localStorage.getItem('recruiting-board:theme:v1'), null);
+  p1.$('#theme').click();
+  assert.equal(p1.w.document.documentElement.dataset.theme, 'dark');
+  assert.equal(p1.w.localStorage.getItem('recruiting-board:theme:v1'), 'dark');
+
+  const p2 = await page(t, { prefersDark: false, savedTheme: 'dark' });
+  assert.equal(p2.w.document.documentElement.dataset.theme, 'dark');
+  p2.$('#theme').click();
+  assert.equal(p2.w.document.documentElement.dataset.theme, 'light');
+  assert.equal(p2.w.localStorage.getItem('recruiting-board:theme:v1'), 'light');
+
+  const p3 = await page(t, { prefersDark: true, savedTheme: 'light' });
+  assert.equal(p3.w.document.documentElement.dataset.theme, 'light');
+
+  const pBlocked = await page(t, { prefersDark: true, blockStorage: true });
+  assert.equal(pBlocked.w.document.documentElement.dataset.theme, 'dark');
+  pBlocked.$('#theme').click();
+  assert.equal(pBlocked.w.document.documentElement.dataset.theme, 'light');
+  pBlocked.$('#theme').click();
+  assert.equal(pBlocked.w.document.documentElement.dataset.theme, 'dark');
 });
