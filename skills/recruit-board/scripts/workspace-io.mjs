@@ -6,7 +6,7 @@ import { insideWorkspace, MAX_FILE_BYTES } from './reader.mjs';
 
 export const WORKSPACE_LOCK_FILES = Object.freeze({
   context: 'context.lock',
-  ledger: 'ledger.lock'
+  ledger: 'ledger.lock',
 });
 
 const ioError = (code, message, status = 400, extra = {}) =>
@@ -33,7 +33,7 @@ export function sanitizeWorkspaceMessage(message, root) {
  */
 export function decodeTextWithMeta(
   bytes,
-  { label = '文件', code = 'TEXT_ENCODING_INVALID', status = 422 } = {}
+  { label = '文件', code = 'TEXT_ENCODING_INVALID', status = 422 } = {},
 ) {
   const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
   let encoding = 'utf8';
@@ -51,21 +51,36 @@ export function decodeTextWithMeta(
     bom = buf.subarray(0, 2);
     body = buf.subarray(2);
   }
-  const codec = encoding === 'utf8' ? 'utf-8' : encoding === 'utf16le' ? 'utf-16le' : 'utf-16be';
+  const codec =
+    encoding === 'utf8'
+      ? 'utf-8'
+      : encoding === 'utf16le'
+        ? 'utf-16le'
+        : 'utf-16be';
   try {
-    const text = new TextDecoder(codec, { fatal: true, ignoreBOM: true }).decode(body);
+    const text = new TextDecoder(codec, {
+      fatal: true,
+      ignoreBOM: true,
+    }).decode(body);
     return {
       text,
       encoding,
       bom,
       encode(next) {
-        const output = Buffer.from(next, encoding === 'utf8' ? 'utf8' : 'utf16le');
+        const output = Buffer.from(
+          next,
+          encoding === 'utf8' ? 'utf8' : 'utf16le',
+        );
         if (encoding === 'utf16be') output.swap16();
         return Buffer.concat([bom, output]);
-      }
+      },
     };
   } catch {
-    throw ioError(code, `${label}编码无法安全保留，请使用有效 UTF-8 或 UTF-16 文本`, status);
+    throw ioError(
+      code,
+      `${label}编码无法安全保留，请使用有效 UTF-8 或 UTF-16 文本`,
+      status,
+    );
   }
 }
 
@@ -75,7 +90,12 @@ export function decodeTextWithMeta(
  */
 export function decodeUTF8Strict(
   bytes,
-  { label = '文件', code = 'TEXT_ENCODING_INVALID', status = 422, stripBom = false } = {}
+  {
+    label = '文件',
+    code = 'TEXT_ENCODING_INVALID',
+    status = 422,
+    stripBom = false,
+  } = {},
 ) {
   try {
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -99,11 +119,19 @@ export async function inspectRelativePath(root, relativePath) {
     path.posix.isAbsolute(normalized) ||
     /^[a-zA-Z]:/.test(normalized)
   ) {
-    return { status: 'unsafe', code: 'PATH_TRAVERSAL', message: `路径不能是空值或绝对路径：${relativePath}` };
+    return {
+      status: 'unsafe',
+      code: 'PATH_TRAVERSAL',
+      message: `路径不能是空值或绝对路径：${relativePath}`,
+    };
   }
   const resolved = path.resolve(canonicalRoot, normalized);
   if (!insideWorkspace(canonicalRoot, resolved)) {
-    return { status: 'unsafe', code: 'PATH_TRAVERSAL', message: `路径越出工作区边界：${relativePath}` };
+    return {
+      status: 'unsafe',
+      code: 'PATH_TRAVERSAL',
+      message: `路径越出工作区边界：${relativePath}`,
+    };
   }
   const rel = path.relative(canonicalRoot, resolved);
   const parts = rel ? rel.split(path.sep).filter(Boolean) : [];
@@ -114,16 +142,29 @@ export async function inspectRelativePath(root, relativePath) {
     try {
       info = await lstat(cursor);
     } catch (error) {
-      if (error.code === 'ENOENT') return { status: 'missing', target: resolved };
-      return { status: 'error', code: 'PATH_UNREADABLE', message: `无法访问路径：${relativePath}` };
+      if (error.code === 'ENOENT')
+        return { status: 'missing', target: resolved };
+      return {
+        status: 'error',
+        code: 'PATH_UNREADABLE',
+        message: `无法访问路径：${relativePath}`,
+      };
     }
     if (info.isSymbolicLink()) {
-      return { status: 'unsafe', code: 'SYMLINK_ESCAPE', message: `禁止通过符号链接访问路径：${relativePath}` };
+      return {
+        status: 'unsafe',
+        code: 'SYMLINK_ESCAPE',
+        message: `禁止通过符号链接访问路径：${relativePath}`,
+      };
     }
   }
   const realTarget = await realpath(resolved);
   if (!insideWorkspace(canonicalRoot, realTarget)) {
-    return { status: 'unsafe', code: 'SYMLINK_ESCAPE', message: `真实路径越出工作区边界：${relativePath}` };
+    return {
+      status: 'unsafe',
+      code: 'SYMLINK_ESCAPE',
+      message: `真实路径越出工作区边界：${relativePath}`,
+    };
   }
   const info = await lstat(realTarget);
   return { status: 'ok', target: realTarget, info };
@@ -137,12 +178,18 @@ export async function inspectRelativePath(root, relativePath) {
 export async function ensureSafeDirectory(
   root,
   parts,
-  { create = false, code = 'UNSAFE_WORKSPACE_PATH', status = 403 } = {}
+  { create = false, code = 'UNSAFE_WORKSPACE_PATH', status = 403 } = {},
 ) {
   const canonicalRoot = await realpath(root);
   let current = canonicalRoot;
   for (const part of parts) {
-    if (typeof part !== 'string' || !part || part === '.' || part === '..' || /[/\\]/.test(part)) {
+    if (
+      typeof part !== 'string' ||
+      !part ||
+      part === '.' ||
+      part === '..' ||
+      /[/\\]/.test(part)
+    ) {
       throw ioError(code, `目录路径段不合法：${String(part)}`, status);
     }
     const next = path.join(current, part);
@@ -150,12 +197,18 @@ export async function ensureSafeDirectory(
     try {
       info = await lstat(next);
     } catch (error) {
-      if (error.code !== 'ENOENT') throw ioError(code, `无法访问工作区子目录：${parts.join('/')}`, status);
+      if (error.code !== 'ENOENT')
+        throw ioError(code, `无法访问工作区子目录：${parts.join('/')}`, status);
       if (!create) return null;
       try {
         await mkdir(next);
       } catch (mkdirError) {
-        if (mkdirError.code !== 'EEXIST') throw ioError(code, `无法创建工作区子目录：${parts.join('/')}`, status);
+        if (mkdirError.code !== 'EEXIST')
+          throw ioError(
+            code,
+            `无法创建工作区子目录：${parts.join('/')}`,
+            status,
+          );
       }
       info = await lstat(next);
     }
@@ -179,48 +232,99 @@ export async function ensureSafeDirectory(
 export async function readSafeWorkspaceFile(
   root,
   relativePath,
-  { maxBytes = MAX_FILE_BYTES, label = relativePath, decode = false, encodingCode = 'TEXT_ENCODING_INVALID' } = {}
+  {
+    maxBytes = MAX_FILE_BYTES,
+    label = relativePath,
+    decode = false,
+    encodingCode = 'TEXT_ENCODING_INVALID',
+  } = {},
 ) {
   const inspected = await inspectRelativePath(root, relativePath);
   if (inspected.status === 'missing') return { status: 'missing' };
   if (inspected.status !== 'ok') return inspected;
   if (!inspected.info.isFile()) {
-    return { status: 'error', code: 'NOT_A_FILE', message: `${label}必须是普通文件` };
+    return {
+      status: 'error',
+      code: 'NOT_A_FILE',
+      message: `${label}必须是普通文件`,
+    };
   }
   if (inspected.info.size > maxBytes) {
-    return { status: 'error', code: 'FILE_TOO_LARGE', message: `${label}超过大小上限` };
+    return {
+      status: 'error',
+      code: 'FILE_TOO_LARGE',
+      message: `${label}超过大小上限`,
+    };
   }
   let handle;
   try {
-    handle = await open(inspected.target, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+    handle = await open(
+      inspected.target,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+    );
   } catch (error) {
     if (error.code === 'ELOOP') {
-      return { status: 'unsafe', code: 'SYMLINK_ESCAPE', message: `禁止通过符号链接访问路径：${relativePath}` };
+      return {
+        status: 'unsafe',
+        code: 'SYMLINK_ESCAPE',
+        message: `禁止通过符号链接访问路径：${relativePath}`,
+      };
     }
     if (error.code === 'ENOENT') return { status: 'missing' };
-    return { status: 'error', code: 'PATH_UNREADABLE', message: `无法打开文件：${label}` };
+    return {
+      status: 'error',
+      code: 'PATH_UNREADABLE',
+      message: `无法打开文件：${label}`,
+    };
   }
   let bytes;
   try {
     const opened = await handle.stat();
-    if (!opened.isFile() || opened.dev !== inspected.info.dev || opened.ino !== inspected.info.ino) {
-      return { status: 'unsafe', code: 'FILE_CHANGED', message: `${label}在读取期间发生变化，请重试` };
+    if (
+      !opened.isFile() ||
+      opened.dev !== inspected.info.dev ||
+      opened.ino !== inspected.info.ino
+    ) {
+      return {
+        status: 'unsafe',
+        code: 'FILE_CHANGED',
+        message: `${label}在读取期间发生变化，请重试`,
+      };
     }
     if (opened.size > maxBytes) {
-      return { status: 'error', code: 'FILE_TOO_LARGE', message: `${label}超过大小上限` };
+      return {
+        status: 'error',
+        code: 'FILE_TOO_LARGE',
+        message: `${label}超过大小上限`,
+      };
     }
     bytes = await handle.readFile();
   } finally {
     await handle.close();
   }
   if (bytes.length > maxBytes) {
-    return { status: 'error', code: 'FILE_TOO_LARGE', message: `${label}超过大小上限` };
+    return {
+      status: 'error',
+      code: 'FILE_TOO_LARGE',
+      message: `${label}超过大小上限`,
+    };
   }
   if (!decode) {
-    return { status: 'ok', file: inspected.target, info: inspected.info, bytes };
+    return {
+      status: 'ok',
+      file: inspected.target,
+      info: inspected.info,
+      bytes,
+    };
   }
   const decoded = decodeTextWithMeta(bytes, { label, code: encodingCode });
-  return { status: 'ok', file: inspected.target, info: inspected.info, bytes, ...decoded };
+  return {
+    status: 'ok',
+    file: inspected.target,
+    info: inspected.info,
+    bytes,
+    ...decoded,
+  };
 }
 
 /**
@@ -231,7 +335,11 @@ export async function readSafeWorkspaceFile(
 export async function readWorkspaceInputJSON(
   root,
   inputPath,
-  { maxBytes = MAX_FILE_BYTES, label = '输入文件', code = 'INPUT_FILE_INVALID' } = {}
+  {
+    maxBytes = MAX_FILE_BYTES,
+    label = '输入文件',
+    code = 'INPUT_FILE_INVALID',
+  } = {},
 ) {
   const canonicalRoot = await realpath(root);
   const rawPath = typeof inputPath === 'string' ? inputPath.trim() : '';
@@ -251,7 +359,10 @@ export async function readWorkspaceInputJSON(
   if (!rel) {
     throw ioError(code, `${label}必须是工作区内的普通 JSON 文件`, 400);
   }
-  const res = await readSafeWorkspaceFile(canonicalRoot, rel, { maxBytes, label });
+  const res = await readSafeWorkspaceFile(canonicalRoot, rel, {
+    maxBytes,
+    label,
+  });
   if (res.status === 'missing') {
     throw ioError(code, `${label}不存在`, 400);
   }
@@ -261,7 +372,12 @@ export async function readWorkspaceInputJSON(
   if (res.status !== 'ok') {
     throw ioError(code, res.message, 422);
   }
-  const text = decodeUTF8Strict(res.bytes, { label, code, status: 400, stripBom: true });
+  const text = decodeUTF8Strict(res.bytes, {
+    label,
+    code,
+    status: 400,
+    stripBom: true,
+  });
   let value;
   try {
     value = JSON.parse(text);
@@ -282,9 +398,16 @@ export async function readWorkspaceInputJSON(
 export async function writeAtomicFile(
   targetFile,
   content,
-  { mode = 0o600, tempPrefix = `.${path.basename(targetFile)}`, beforeRename = null } = {}
+  {
+    mode = 0o600,
+    tempPrefix = `.${path.basename(targetFile)}`,
+    beforeRename = null,
+  } = {},
 ) {
-  let temporary = path.join(path.dirname(targetFile), `${tempPrefix}-${randomUUID()}.tmp`);
+  let temporary = path.join(
+    path.dirname(targetFile),
+    `${tempPrefix}-${randomUUID()}.tmp`,
+  );
   try {
     const handle = await open(temporary, 'wx', mode);
     try {
@@ -320,13 +443,13 @@ export async function withWorkspaceLock(
     lockedMessage = '工作区文件正在写入或仍有未释放的锁，请确认后重试',
     unsafeCode = 'UNSAFE_WORKSPACE_PATH',
     unsafeStatus = 403,
-    exitCode
-  } = {}
+    exitCode,
+  } = {},
 ) {
   const lockDir = await ensureSafeDirectory(root, dirParts, {
     create: true,
     code: unsafeCode,
-    status: unsafeStatus
+    status: unsafeStatus,
   });
   const lockFile = path.join(lockDir, lockName);
   let lock;
@@ -334,7 +457,12 @@ export async function withWorkspaceLock(
     lock = await open(lockFile, 'wx');
   } catch (error) {
     if (error.code === 'EEXIST') {
-      throw ioError(lockedCode, lockedMessage, 409, exitCode !== undefined ? { exitCode } : {});
+      throw ioError(
+        lockedCode,
+        lockedMessage,
+        409,
+        exitCode !== undefined ? { exitCode } : {},
+      );
     }
     throw ioError(unsafeCode, `无法获取写入锁：${lockName}`, unsafeStatus);
   }

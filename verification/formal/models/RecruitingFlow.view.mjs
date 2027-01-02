@@ -26,5 +26,12 @@ const steps = {
   Done: '保持已完成',
 };
 export const step = (action) => steps[action];
-export const group = (v) => v.phase === 'done' ? '完成' : ['awaiting_user', 'deferred', 'verify_result', 'sync_pending'].includes(v.phase) ? '待处理' : '进行';
+export const group = (v) =>
+  v.phase === 'done'
+    ? '完成'
+    : ['awaiting_user', 'deferred', 'verify_result', 'sync_pending'].includes(
+          v.phase,
+        )
+      ? '待处理'
+      : '进行';
 export const colors = { 完成: 'teal', 待处理: 'orange', 进行: 'blue' };

@@ -25,6 +25,10 @@
   },
   "scripts": {
     "test": "node --test \"tests/*.test.mjs\"",
+    "lint": "biome lint .",
+    "format": "biome format --write .",
+    "format:check": "biome format .",
+    "prepare": "lefthook install",
     "lint:guardrails": "node scripts/check-repo-guardrails.mjs",
     "check": "node scripts/check-all.mjs",
     "board": "node skills/recruit-board/scripts/server.mjs",
@@ -52,6 +56,8 @@
     }
   },
   "devDependencies": {
-    "jsdom": "^26.1.0"
+    "@biomejs/biome": "^2.6.12",
+    "jsdom": "^26.1.0",
+    "lefthook": "^2.3.3"
   }
 }

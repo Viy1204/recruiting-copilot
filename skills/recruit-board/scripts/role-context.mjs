@@ -5,7 +5,7 @@ import { resolveWorkspace } from './reader.mjs';
 import {
   inspectRelativePath,
   readSafeWorkspaceFile,
-  sanitizeWorkspaceMessage
+  sanitizeWorkspaceMessage,
 } from './workspace-io.mjs';
 
 const GLOBAL_SECTION_PATTERNS = [
@@ -16,7 +16,7 @@ const GLOBAL_SECTION_PATTERNS = [
   /初筛硬规则/,
   /术语表/,
   /工作方式约定/,
-  /商业化/
+  /商业化/,
 ];
 
 const EXCLUDED_SECTION_PATTERNS = [
@@ -27,7 +27,7 @@ const EXCLUDED_SECTION_PATTERNS = [
   /已对齐/,
   /待定决策/,
   /产出/,
-  /寻源工作流/
+  /寻源工作流/,
 ];
 
 const SECTION_PREFIX = /^[一二三四五六七八九十百千\d]+[、.．:：\s]*/;
@@ -36,18 +36,35 @@ function appError(code, message, status = 400) {
   return Object.assign(new Error(message), { code, status });
 }
 
-async function readSafeWorkspaceText(root, relativePath, { required = false, label = relativePath } = {}) {
-  const res = await readSafeWorkspaceFile(root, relativePath, { label, decode: true });
+async function readSafeWorkspaceText(
+  root,
+  relativePath,
+  { required = false, label = relativePath } = {},
+) {
+  const res = await readSafeWorkspaceFile(root, relativePath, {
+    label,
+    decode: true,
+  });
   if (res.status === 'missing') {
-    if (required) throw appError('FILE_NOT_FOUND', `缺少必需文件：${relativePath}`, 404);
+    if (required)
+      throw appError('FILE_NOT_FOUND', `缺少必需文件：${relativePath}`, 404);
     return { status: 'missing', text: null, bytes: 0 };
   }
   if (res.status === 'unsafe') {
     throw appError('UNSAFE_WORKSPACE_PATH', res.message, 403);
   }
   if (res.status !== 'ok') {
-    if (res.code === 'NOT_A_FILE') throw appError('UNSAFE_WORKSPACE_PATH', `${label}必须是工作区内的普通文件`, 403);
-    throw appError(res.code ?? 'FILE_READ_ERROR', res.message ?? `无法读取 ${label}`, 422);
+    if (res.code === 'NOT_A_FILE')
+      throw appError(
+        'UNSAFE_WORKSPACE_PATH',
+        `${label}必须是工作区内的普通文件`,
+        403,
+      );
+    throw appError(
+      res.code ?? 'FILE_READ_ERROR',
+      res.message ?? `无法读取 ${label}`,
+      422,
+    );
   }
   return { status: 'ok', text: res.text, bytes: res.bytes.length };
 }
@@ -83,11 +100,18 @@ export function extractGlobalContext(contextText) {
   const kept = [];
   for (const section of sections) {
     const stripped = section.heading.replace(SECTION_PREFIX, '').trim();
-    const isExcluded = EXCLUDED_SECTION_PATTERNS.some(re => re.test(stripped) || re.test(section.heading));
+    const isExcluded = EXCLUDED_SECTION_PATTERNS.some(
+      (re) => re.test(stripped) || re.test(section.heading),
+    );
     if (isExcluded) continue;
-    const isGlobal = GLOBAL_SECTION_PATTERNS.some(re => re.test(stripped) || re.test(section.heading));
+    const isGlobal = GLOBAL_SECTION_PATTERNS.some(
+      (re) => re.test(stripped) || re.test(section.heading),
+    );
     if (!isGlobal) continue;
-    while (section.lines.length > 1 && section.lines[section.lines.length - 1].trim() === '') {
+    while (
+      section.lines.length > 1 &&
+      section.lines[section.lines.length - 1].trim() === ''
+    ) {
       section.lines.pop();
     }
     kept.push(section.lines.join(eol));
@@ -97,13 +121,18 @@ export function extractGlobalContext(contextText) {
 }
 
 function splitMarkdownCells(line) {
-  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim());
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((cell) => cell.trim());
 }
 
 function isSeparatorLine(line) {
   if (!line || !line.trim().startsWith('|')) return false;
   const cells = splitMarkdownCells(line);
-  return cells.length > 0 && cells.every(cell => /^:?-{3,}:?$/.test(cell));
+  return cells.length > 0 && cells.every((cell) => /^:?-{3,}:?$/.test(cell));
 }
 
 function extractRoundNumber(rowLine) {
@@ -146,7 +175,8 @@ function isNewestFirst(firstRow, lastRow) {
  * @returns {{ text: string, omittedRounds: number, totalRounds: number }}
  */
 export function sliceInternalDoc(text, { maxRounds = 2 } = {}) {
-  if (typeof text !== 'string') throw appError('INVALID_INTERNAL_DOC', '对内档案内容必须是文本');
+  if (typeof text !== 'string')
+    throw appError('INVALID_INTERNAL_DOC', '对内档案内容必须是文本');
   if (!Number.isInteger(maxRounds) || maxRounds < 0) {
     throw appError('INVALID_MAX_ROUNDS', 'maxRounds 必须是非负整数');
   }
@@ -165,7 +195,10 @@ export function sliceInternalDoc(text, { maxRounds = 2 } = {}) {
     if (!heading) continue;
     const level = heading[1].length;
     if (sectionStart < 0) {
-      if ((level === 2 || level === 3) && /(?:关键词迭代表|搜索词迭代表)/.test(heading[2])) {
+      if (
+        (level === 2 || level === 3) &&
+        /(?:关键词迭代表|搜索词迭代表)/.test(heading[2])
+      ) {
         sectionStart = i;
         sectionLevel = level;
       }
@@ -182,7 +215,11 @@ export function sliceInternalDoc(text, { maxRounds = 2 } = {}) {
   let tableHeaderIdx = -1;
   let tableEndIdx = -1;
   for (let i = sectionStart + 1; i < sectionEnd; i++) {
-    if (lines[i].trim().startsWith('|') && i + 1 < sectionEnd && isSeparatorLine(lines[i + 1])) {
+    if (
+      lines[i].trim().startsWith('|') &&
+      i + 1 < sectionEnd &&
+      isSeparatorLine(lines[i + 1])
+    ) {
       tableHeaderIdx = i;
       let j = i + 2;
       while (j < sectionEnd && lines[j].trim().startsWith('|')) j++;
@@ -202,11 +239,12 @@ export function sliceInternalDoc(text, { maxRounds = 2 } = {}) {
   }
 
   const newestFirst = isNewestFirst(dataRows[0], dataRows[dataRows.length - 1]);
-  const keptRows = maxRounds === 0
-    ? []
-    : newestFirst
-      ? dataRows.slice(0, maxRounds)
-      : dataRows.slice(totalRounds - maxRounds);
+  const keptRows =
+    maxRounds === 0
+      ? []
+      : newestFirst
+        ? dataRows.slice(0, maxRounds)
+        : dataRows.slice(totalRounds - maxRounds);
   const omittedRounds = totalRounds - keptRows.length;
   const notice = `> 已自动省略 ${omittedRounds} 轮历史关键词记录（仅保留最近 ${maxRounds} 轮）。`;
 
@@ -217,7 +255,7 @@ export function sliceInternalDoc(text, { maxRounds = 2 } = {}) {
     lines[tableHeaderIdx],
     lines[tableHeaderIdx + 1],
     ...keptRows,
-    ...lines.slice(tableEndIdx)
+    ...lines.slice(tableEndIdx),
   ];
 
   return { text: updatedLines.join(eol), omittedRounds, totalRounds };
@@ -233,7 +271,12 @@ function resolveSourcingLogRelativePath(row) {
   return `01-jd/_internal/logs/${stem}-sourcing-log.md`;
 }
 
-function renderRoleContextMarkdown({ role, globalContextText, internal, sourcingLog }) {
+function renderRoleContextMarkdown({
+  role,
+  globalContextText,
+  internal,
+  sourcingLog,
+}) {
   const lines = [
     `# 岗位上下文切片：${role.name}${role.roleId ? ` (${role.roleId})` : ''}`,
     '',
@@ -246,7 +289,7 @@ function renderRoleContextMarkdown({ role, globalContextText, internal, sourcing
     `- **对外 JD**：${role.jdPath ?? '（未配置）'}`,
     `- **对内档案**：${role.internalPath ?? '（未配置）'}`,
     `- **最近变更**：${role.lastChange ?? '（无）'}`,
-    `- **冷启动寻源日志**：${sourcingLog.path ? `${sourcingLog.path}（${sourcingLog.exists ? '已存在' : '未创建'}）` : '（未推断）'}`
+    `- **冷启动寻源日志**：${sourcingLog.path ? `${sourcingLog.path}（${sourcingLog.exists ? '已存在' : '未创建'}）` : '（未推断）'}`,
   ];
 
   if (globalContextText) {
@@ -257,7 +300,10 @@ function renderRoleContextMarkdown({ role, globalContextText, internal, sourcing
   if (internal.status === 'ok') {
     lines.push('', internal.text.trimEnd());
   } else {
-    lines.push('', `> 对内档案当前缺失（路径：${internal.path ?? '未配置'}），请先通过 \`/recruit-grill\` 补齐或核对 \`CONTEXT.md\`。`);
+    lines.push(
+      '',
+      `> 对内档案当前缺失（路径：${internal.path ?? '未配置'}），请先通过 \`/recruit-grill\` 补齐或核对 \`CONTEXT.md\`。`,
+    );
   }
 
   return `${lines.join('\n')}\n`;
@@ -271,24 +317,36 @@ export async function buildRoleContext({ workspace, role, maxRounds = 2 }) {
     throw appError('ROLE_INPUT_INVALID', '必须指定目标岗位（--role）', 400);
   }
   const root = await resolveWorkspace(workspace);
-  const contextRes = await readSafeWorkspaceText(root, 'CONTEXT.md', { required: true, label: 'CONTEXT.md' });
+  const contextRes = await readSafeWorkspaceText(root, 'CONTEXT.md', {
+    required: true,
+    label: 'CONTEXT.md',
+  });
   const roleTable = readRoleTable(contextRes.text);
   const roles = readRoles(contextRes.text);
 
   let config = { schemaVersion: 1, statusStages: {}, roleAliases: {} };
-  const configRes = await readSafeWorkspaceText(root, '_shared/recruit-board.config.json', {
-    required: false,
-    label: '_shared/recruit-board.config.json'
-  });
+  const configRes = await readSafeWorkspaceText(
+    root,
+    '_shared/recruit-board.config.json',
+    {
+      required: false,
+      label: '_shared/recruit-board.config.json',
+    },
+  );
   if (configRes.status === 'ok') {
     config = readConfig(configRes.text, roles);
   }
 
   const query = role.trim();
-  const aliasedName = Object.hasOwn(config.roleAliases, query) ? config.roleAliases[query] : null;
-  const targetRow = roleTable.rows.find(row => row.roleId === query)
-    ?? roleTable.rows.find(row => row.name === query)
-    ?? (aliasedName ? roleTable.rows.find(row => row.name === aliasedName) : null);
+  const aliasedName = Object.hasOwn(config.roleAliases, query)
+    ? config.roleAliases[query]
+    : null;
+  const targetRow =
+    roleTable.rows.find((row) => row.roleId === query) ??
+    roleTable.rows.find((row) => row.name === query) ??
+    (aliasedName
+      ? roleTable.rows.find((row) => row.name === aliasedName)
+      : null);
 
   if (!targetRow) {
     throw appError('ROLE_CONTEXT_NOT_FOUND', `未找到岗位：${query}`, 404);
@@ -303,7 +361,7 @@ export async function buildRoleContext({ workspace, role, maxRounds = 2 }) {
     statusNote: targetRow.statusNote,
     jdPath: targetRow.jdPath,
     internalPath: targetRow.internalPath,
-    lastChange: targetRow.lastChange
+    lastChange: targetRow.lastChange,
   };
 
   let internal = {
@@ -311,13 +369,17 @@ export async function buildRoleContext({ workspace, role, maxRounds = 2 }) {
     path: targetRow.internalPath,
     text: '',
     omittedRounds: 0,
-    totalRounds: 0
+    totalRounds: 0,
   };
   if (targetRow.internalPath) {
-    const internalRes = await readSafeWorkspaceText(root, targetRow.internalPath, {
-      required: false,
-      label: targetRow.internalPath
-    });
+    const internalRes = await readSafeWorkspaceText(
+      root,
+      targetRow.internalPath,
+      {
+        required: false,
+        label: targetRow.internalPath,
+      },
+    );
     if (internalRes.status === 'ok') {
       const sliced = sliceInternalDoc(internalRes.text, { maxRounds });
       internal = {
@@ -325,7 +387,7 @@ export async function buildRoleContext({ workspace, role, maxRounds = 2 }) {
         path: targetRow.internalPath,
         text: sliced.text,
         omittedRounds: sliced.omittedRounds,
-        totalRounds: sliced.totalRounds
+        totalRounds: sliced.totalRounds,
       };
     }
   }
@@ -337,7 +399,10 @@ export async function buildRoleContext({ workspace, role, maxRounds = 2 }) {
     if (logCheck.status === 'unsafe') {
       throw appError('UNSAFE_WORKSPACE_PATH', logCheck.message, 403);
     }
-    sourcingLogExists = logCheck.status === 'ok' && logCheck.info.isFile() && !logCheck.info.isSymbolicLink();
+    sourcingLogExists =
+      logCheck.status === 'ok' &&
+      logCheck.info.isFile() &&
+      !logCheck.info.isSymbolicLink();
   }
   const sourcingLog = { path: sourcingLogPath, exists: sourcingLogExists };
 
@@ -346,7 +411,7 @@ export async function buildRoleContext({ workspace, role, maxRounds = 2 }) {
     role: roleMeta,
     globalContextText,
     internal,
-    sourcingLog
+    sourcingLog,
   });
 
   return {
@@ -357,9 +422,9 @@ export async function buildRoleContext({ workspace, role, maxRounds = 2 }) {
     stats: {
       contextBytes: contextRes.bytes,
       bundleBytes: Buffer.byteLength(markdown, 'utf8'),
-      omittedRounds: internal.omittedRounds
+      omittedRounds: internal.omittedRounds,
     },
-    markdown
+    markdown,
   };
 }
 
@@ -372,12 +437,19 @@ export async function roleContextCLI(argv) {
   for (let i = 0; i < argv.length; i += 2) {
     const flag = argv[i];
     const key = flag?.replace(/^--/, '');
-    if (!flag?.startsWith('--') || !allowed.includes(key) || flags[key] !== undefined || !argv[i + 1] || argv[i + 1].startsWith('--')) {
+    if (
+      !flag?.startsWith('--') ||
+      !allowed.includes(key) ||
+      flags[key] !== undefined ||
+      !argv[i + 1] ||
+      argv[i + 1].startsWith('--')
+    ) {
       throw appError('INVALID_ARGS', `无效或重复参数：${flag ?? ''}`, 400);
     }
     flags[key] = argv[i + 1];
   }
-  if (!flags.workspace) throw appError('MISSING_WORKSPACE', '必须显式指定 --workspace', 400);
+  if (!flags.workspace)
+    throw appError('MISSING_WORKSPACE', '必须显式指定 --workspace', 400);
   if (!flags.role) throw appError('MISSING_ROLE', '必须显式指定 --role', 400);
 
   let maxRounds = 2;
@@ -396,7 +468,7 @@ export async function roleContextCLI(argv) {
   const result = await buildRoleContext({
     workspace: flags.workspace,
     role: flags.role,
-    maxRounds
+    maxRounds,
   });
 
   if (format === 'markdown') return result.markdown;
@@ -404,13 +476,20 @@ export async function roleContextCLI(argv) {
   return jsonResult;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
+) {
   const argv = process.argv.slice(2);
   const wsIdx = argv.indexOf('--workspace');
   const rawWs = wsIdx >= 0 ? argv[wsIdx + 1] : null;
   let resolvedRoot = null;
   if (rawWs) {
-    try { resolvedRoot = await resolveWorkspace(rawWs); } catch { resolvedRoot = path.resolve(rawWs); }
+    try {
+      resolvedRoot = await resolveWorkspace(rawWs);
+    } catch {
+      resolvedRoot = path.resolve(rawWs);
+    }
   }
   try {
     const output = await roleContextCLI(argv);

@@ -1,0 +1,107 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.12/schema.json",
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "files": {
+    "ignoreUnknown": true,
+    "includes": [
+      "**",
+      "!.agents/skills",
+      "!.claude/skills/recruit-board",
+      "!.qoder/skills",
+      "!**/public/vendor",
+      "!**/*.html",
+      "!**/*.css",
+      "!**/*.md",
+      "!**/*.yml",
+      "!**/*.yaml"
+    ]
+  },
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended"
+    }
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "single"
+    }
+  },
+  "assist": {
+    "enabled": false
+  },
+  "overrides": [
+    {
+      "includes": [
+        "lib/index.js",
+        "skills/recruit-board/decisions-domain.mjs",
+        "skills/recruit-board/model.mjs",
+        "skills/recruit-board/public/live.mjs",
+        "skills/recruit-board/scripts/decisions.mjs",
+        "skills/recruit-board/scripts/events.mjs",
+        "skills/recruit-board/scripts/materials.mjs",
+        "skills/recruit-board/scripts/progress.mjs",
+        "skills/recruit-board/scripts/reader.mjs",
+        "skills/recruit-board/scripts/records.mjs",
+        "skills/recruit-board/scripts/roles.mjs",
+        "skills/recruit-board/scripts/storage.mjs"
+      ],
+      "formatter": {
+        "enabled": false
+      },
+      "linter": {
+        "rules": {
+          "correctness": {
+            "noUnsafeFinally": "off"
+          },
+          "suspicious": {
+            "noControlCharactersInRegex": "off",
+            "noAssignInExpressions": "off",
+            "useIterableCallbackReturn": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": [
+        "scripts/check-comments.mjs",
+        "scripts/check-repo-guardrails.mjs"
+      ],
+      "formatter": {
+        "enabled": false
+      },
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noAssignInExpressions": "off",
+            "noShadowRestrictedNames": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["skills/recruit-board/public/app.js"],
+      "formatter": {
+        "enabled": false
+      },
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noControlCharactersInRegex": "off",
+            "noAssignInExpressions": "off",
+            "useIterableCallbackReturn": "off"
+          }
+        }
+      }
+    }
+  ]
+}

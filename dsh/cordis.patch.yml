@@ -1,5 +1,5 @@
 - id: skill-filesystem
-  name: '@deepseek-ai/dsh-skill-filesystem'
+  name: "@deepseek-ai/dsh-skill-filesystem"
   disabled: false
   config:
     customSkillDirs:
@@ -7,7 +7,7 @@
 
 - insert:
     - id: recruiting-copilot
-      name: 'recruiting-copilot'
+      name: "recruiting-copilot"
       config:
         sources:
           - name: boss

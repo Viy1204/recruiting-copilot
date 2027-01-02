@@ -11,14 +11,23 @@ function parseDistArg(args) {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--dist') {
-      if (i + 1 >= args.length || !args[i + 1] || args[i + 1].startsWith('--')) {
-        throw new Error('用法：vendor-ui-sdk-core.mjs [--dist <path> | <distPath>]');
+      if (
+        i + 1 >= args.length ||
+        !args[i + 1] ||
+        args[i + 1].startsWith('--')
+      ) {
+        throw new Error(
+          '用法：vendor-ui-sdk-core.mjs [--dist <path> | <distPath>]',
+        );
       }
       if (distArg !== null) throw new Error('不能重复指定 dist 路径');
       distArg = args[++i];
     } else if (arg.startsWith('--dist=')) {
       const value = arg.slice('--dist='.length);
-      if (!value) throw new Error('用法：vendor-ui-sdk-core.mjs [--dist <path> | <distPath>]');
+      if (!value)
+        throw new Error(
+          '用法：vendor-ui-sdk-core.mjs [--dist <path> | <distPath>]',
+        );
       if (distArg !== null) throw new Error('不能重复指定 dist 路径');
       distArg = value;
     } else if (arg.startsWith('--')) {
@@ -28,7 +37,9 @@ function parseDistArg(args) {
       distArg = arg;
     }
   }
-  return distArg ? path.resolve(distArg) : path.join(repoRoot, 'node_modules', '@ui-sdk', 'core', 'dist');
+  return distArg
+    ? path.resolve(distArg)
+    : path.join(repoRoot, 'node_modules', '@ui-sdk', 'core', 'dist');
 }
 
 const distRoot = parseDistArg(process.argv.slice(2));
@@ -38,7 +49,12 @@ if (!fs.existsSync(distRoot) || !fs.statSync(distRoot).isDirectory()) {
 
 const pkgImports = {
   '#dev': path.join(distRoot, 'foundation', 'kernel', 'dev-stub.js'),
-  '#name-check': path.join(distRoot, 'foundation', 'text', 'name-check-stub.js')
+  '#name-check': path.join(
+    distRoot,
+    'foundation',
+    'text',
+    'name-check-stub.js',
+  ),
 };
 
 const entryRelPaths = [
@@ -52,7 +68,7 @@ const entryRelPaths = [
   'foundation/kernel/input-source.js',
   'foundation/kernel/live.js',
   'foundation/kernel/part.js',
-  'page/shortcuts/shortcuts.js'
+  'page/shortcuts/shortcuts.js',
 ];
 
 const visited = new Set();
@@ -67,20 +83,25 @@ function visit(filePath) {
   for (const [spec, targetAbs] of Object.entries(pkgImports)) {
     if (src.includes(spec)) {
       visit(targetAbs);
-      let relTarget = path.relative(path.dirname(resolved), targetAbs).replace(/\\/g, '/');
+      let relTarget = path
+        .relative(path.dirname(resolved), targetAbs)
+        .replace(/\\/g, '/');
       if (!relTarget.startsWith('.')) relTarget = './' + relTarget;
-      src = src.replaceAll(`"${spec}"`, `"${relTarget}"`).replaceAll(`'${spec}'`, `'${relTarget}'`);
+      src = src
+        .replaceAll(`"${spec}"`, `"${relTarget}"`)
+        .replaceAll(`'${spec}'`, `'${relTarget}'`);
     }
   }
 
-  const importRegex = /(?:import|export)\s+(?:[^;"']*\s+from\s+)?["'](\.[^"']+)["']/g;
+  const importRegex =
+    /(?:import|export)\s+(?:[^;"']*\s+from\s+)?["'](\.[^"']+)["']/g;
   for (const match of src.matchAll(importRegex)) {
     visit(path.resolve(path.dirname(resolved), match[1]));
   }
 
   collected.push({
     rel: path.relative(distRoot, resolved).replace(/\\/g, '/'),
-    src
+    src,
   });
 }
 
@@ -130,9 +151,15 @@ const indexDest = path.join(vendorDir, 'index.js');
 fs.writeFileSync(indexDest, barrel, 'utf8');
 totalBytes += Buffer.byteLength(barrel, 'utf8');
 
-process.stdout.write(`${JSON.stringify({
-  moduleCount: collected.length + 1,
-  totalBytes,
-  totalKB: +(totalBytes / 1024).toFixed(1),
-  entry: indexDest
-}, null, 2)}\n`);
+process.stdout.write(
+  `${JSON.stringify(
+    {
+      moduleCount: collected.length + 1,
+      totalBytes,
+      totalKB: +(totalBytes / 1024).toFixed(1),
+      entry: indexDest,
+    },
+    null,
+    2,
+  )}\n`,
+);

@@ -12,21 +12,39 @@ import {
   readFile,
   realpath,
   rm,
-  writeFile
+  writeFile,
 } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { checkHostParity as inspectHosts, HOST_ROOTS } from '../../../../scripts/check-skill-parity.mjs';
+import {
+  checkHostParity as inspectHosts,
+  HOST_ROOTS,
+} from '../../../../scripts/check-skill-parity.mjs';
 import { checkRepoGuardrails } from '../../../../scripts/check-repo-guardrails.mjs';
-import { CANONICAL_LEDGER_STATUSES, LEDGER_COLUMNS, parseCSV } from '../../../../skills/recruit-board/model.mjs';
+import {
+  CANONICAL_LEDGER_STATUSES,
+  LEDGER_COLUMNS,
+  parseCSV,
+} from '../../../../skills/recruit-board/model.mjs';
 import { serializeCSV } from '../../../../skills/recruit-board/scripts/ledger.mjs';
-import { withWorkspaceLock, WORKSPACE_LOCK_FILES } from '../../../../skills/recruit-board/scripts/workspace-io.mjs';
+import {
+  withWorkspaceLock,
+  WORKSPACE_LOCK_FILES,
+} from '../../../../skills/recruit-board/scripts/workspace-io.mjs';
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '../../../..');
-const FORBIDDEN_ROOT_ENTRIES = ['CONTEXT.md', '01-jd', '02-sourcing', '03-interview', '_shared', 'runtime'];
-const STRIP_ENV_RE = /^(?:BOSS_|LIEPIN_|LARK_|FEISHU_|OPENAI_|ANTHROPIC_|GEMINI_|GOOGLE_API_KEY|DEEPSEEK_|SLACK_|GITHUB_TOKEN|NPM_TOKEN)/i;
+const FORBIDDEN_ROOT_ENTRIES = [
+  'CONTEXT.md',
+  '01-jd',
+  '02-sourcing',
+  '03-interview',
+  '_shared',
+  'runtime',
+];
+const STRIP_ENV_RE =
+  /^(?:BOSS_|LIEPIN_|LARK_|FEISHU_|OPENAI_|ANTHROPIC_|GEMINI_|GOOGLE_API_KEY|DEEPSEEK_|SLACK_|GITHUB_TOKEN|NPM_TOKEN)/i;
 const WSL_SHELL_ALLOWLIST = [
   'skills/ask-viy',
   'skills/resume-review',
@@ -34,12 +52,21 @@ const WSL_SHELL_ALLOWLIST = [
   'skills/recruit-init/scripts/install-dependencies.sh',
   'skills/recruit-init/scripts/register-workspace-skills.sh',
   'tests/install-dependencies.test.sh',
-  'tests/register-workspace-skills.test.sh'
+  'tests/register-workspace-skills.test.sh',
 ];
 const CYCLE_GUARD_REQUIRED_FUNCS = ['begin', 'finish'];
 const CYCLE_GUARD_REQUIRED_LOCK_CONST = 'recruit-cycle.lock';
-const LINUX_FS_ALLOWLIST = new Set(['ext4', 'ext3', 'ext2', 'xfs', 'btrfs', 'tmpfs', 'overlay']);
-const SECRET_FILENAME_RE = /^(?:\.env(?:\.|$)|credentials\b|secrets?\b|id_rsa\b|id_ed25519\b)|\.(?:pem|key|p12|pfx|kdbx)$/i;
+const LINUX_FS_ALLOWLIST = new Set([
+  'ext4',
+  'ext3',
+  'ext2',
+  'xfs',
+  'btrfs',
+  'tmpfs',
+  'overlay',
+]);
+const SECRET_FILENAME_RE =
+  /^(?:\.env(?:\.|$)|credentials\b|secrets?\b|id_rsa\b|id_ed25519\b)|\.(?:pem|key|p12|pfx|kdbx)$/i;
 
 function tarHeader(relPosix, size, mode) {
   let name = relPosix;
@@ -49,13 +76,21 @@ function tarHeader(relPosix, size, mode) {
     if (slash <= 0) throw new Error(`Tar path too long: ${relPosix}`);
     prefix = name.slice(0, slash);
     name = name.slice(slash + 1);
-    if (Buffer.byteLength(name, 'utf8') > 100 || Buffer.byteLength(prefix, 'utf8') > 155) {
+    if (
+      Buffer.byteLength(name, 'utf8') > 100 ||
+      Buffer.byteLength(prefix, 'utf8') > 155
+    ) {
       throw new Error(`Tar path exceeds ustar limits: ${relPosix}`);
     }
   }
   const header = Buffer.alloc(512, 0);
   const writeOctal = (offset, len, val) => {
-    header.write(`${val.toString(8).padStart(len - 1, '0')}\0`, offset, len, 'ascii');
+    header.write(
+      `${val.toString(8).padStart(len - 1, '0')}\0`,
+      offset,
+      len,
+      'ascii',
+    );
   };
   header.write(name, 0, 100, 'utf8');
   writeOctal(100, 8, mode);
@@ -84,7 +119,9 @@ async function collectAllowlistEntries(root, allowlist = WSL_SHELL_ALLOWLIST) {
     }
     const base = path.posix.basename(relPosix);
     if (SECRET_FILENAME_RE.test(base)) {
-      throw new Error(`Refusing credential-like file in allowlist: ${relPosix}`);
+      throw new Error(
+        `Refusing credential-like file in allowlist: ${relPosix}`,
+      );
     }
     const full = path.join(canonicalRoot, ...relPosix.split('/'));
     if (!insideDir(canonicalRoot, full)) {
@@ -101,18 +138,24 @@ async function collectAllowlistEntries(root, allowlist = WSL_SHELL_ALLOWLIST) {
       throw err;
     }
     if (info.isSymbolicLink()) {
-      throw new Error(`Refusing symlink in working-tree allowlist: ${relPosix}`);
+      throw new Error(
+        `Refusing symlink in working-tree allowlist: ${relPosix}`,
+      );
     }
     const real = await realpath(full);
     if (!insideDir(canonicalRoot, real)) {
       throw new Error(`Real path escapes root: ${relPosix}`);
     }
     if (info.isDirectory()) {
-      const entries = (await readdir(real, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name));
+      const entries = (await readdir(real, { withFileTypes: true })).sort(
+        (a, b) => a.name.localeCompare(b.name),
+      );
       for (const entry of entries) {
         if (entry.name === '.git' || entry.name === 'node_modules') continue;
         if (SECRET_FILENAME_RE.test(entry.name)) {
-          throw new Error(`Refusing credential-like file in working tree: ${relPosix}/${entry.name}`);
+          throw new Error(
+            `Refusing credential-like file in working tree: ${relPosix}/${entry.name}`,
+          );
         }
         await visit(`${relPosix}/${entry.name}`);
       }
@@ -122,7 +165,11 @@ async function collectAllowlistEntries(root, allowlist = WSL_SHELL_ALLOWLIST) {
       throw new Error(`Allowlist entry is not a regular file: ${relPosix}`);
     }
     const bytes = await readFile(real);
-    files.push({ relPosix, bytes, mode: relPosix.endsWith('.sh') ? 0o755 : 0o644 });
+    files.push({
+      relPosix,
+      bytes,
+      mode: relPosix.endsWith('.sh') ? 0o755 : 0o644,
+    });
   };
   for (const entry of allowlist) {
     await visit(entry);
@@ -142,7 +189,10 @@ function buildUstarBuffer(files) {
     if (pad > 0) chunks.push(Buffer.alloc(pad, 0));
   }
   chunks.push(Buffer.alloc(1024, 0));
-  return { tar: Buffer.concat(chunks), manifestSha256: manifestHasher.digest('hex') };
+  return {
+    tar: Buffer.concat(chunks),
+    manifestSha256: manifestHasher.digest('hex'),
+  };
 }
 
 function sha256(input) {
@@ -151,7 +201,10 @@ function sha256(input) {
 
 function insideDir(parent, child) {
   const rel = path.relative(path.resolve(parent), path.resolve(child));
-  return rel === '' || (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel));
+  return (
+    rel === '' ||
+    (!rel.startsWith(`..${path.sep}`) && rel !== '..' && !path.isAbsolute(rel))
+  );
 }
 
 function hasOneDriveSegment(targetPath) {
@@ -159,12 +212,20 @@ function hasOneDriveSegment(targetPath) {
 }
 
 function hasSensitiveUserFolder(targetPath) {
-  return /[\\/](?:desktop|documents|downloads|\.ssh|\.recruit-browser)(?:[\\/]|$)/i.test(path.resolve(targetPath));
+  return /[\\/](?:desktop|documents|downloads|\.ssh|\.recruit-browser)(?:[\\/]|$)/i.test(
+    path.resolve(targetPath),
+  );
 }
 
-async function walkExistingNoSymlinkAncestors(lexicalTarget, { errorPrefix, stopOnMissing = true }) {
+async function walkExistingNoSymlinkAncestors(
+  lexicalTarget,
+  { errorPrefix, stopOnMissing = true },
+) {
   const parsed = path.parse(lexicalTarget);
-  const relSegments = path.relative(parsed.root, lexicalTarget).split(path.sep).filter(Boolean);
+  const relSegments = path
+    .relative(parsed.root, lexicalTarget)
+    .split(path.sep)
+    .filter(Boolean);
   let cursor = parsed.root;
   let deepestExisting = parsed.root;
   const missingSegments = [];
@@ -188,11 +249,15 @@ async function walkExistingNoSymlinkAncestors(lexicalTarget, { errorPrefix, stop
       throw err;
     }
     if (info.isSymbolicLink()) {
-      throw new Error(`${errorPrefix}_SYMLINK_REJECTED: path segment is a symlink/junction: ${cursor}`);
+      throw new Error(
+        `${errorPrefix}_SYMLINK_REJECTED: path segment is a symlink/junction: ${cursor}`,
+      );
     }
     const isLeaf = cursor === lexicalTarget;
     if (!isLeaf && !info.isDirectory()) {
-      throw new Error(`${errorPrefix}_PARENT_NOT_DIR: ancestor path is not a directory: ${cursor}`);
+      throw new Error(
+        `${errorPrefix}_PARENT_NOT_DIR: ancestor path is not a directory: ${cursor}`,
+      );
     }
     deepestExisting = cursor;
     lastInfo = info;
@@ -200,73 +265,126 @@ async function walkExistingNoSymlinkAncestors(lexicalTarget, { errorPrefix, stop
   return { deepestExisting, missingSegments, lastInfo };
 }
 
-async function resolveSafeExternalInputFile(rawFile, { repoRoot = REPO_ROOT, allowRepoInternal = false } = {}) {
+async function resolveSafeExternalInputFile(
+  rawFile,
+  { repoRoot = REPO_ROOT, allowRepoInternal = false } = {},
+) {
   const lexicalTarget = path.resolve(rawFile);
-  if (hasOneDriveSegment(lexicalTarget) || hasSensitiveUserFolder(lexicalTarget)) {
-    throw new Error('FIXTURE_FORBIDDEN_LOCATION: --cycle-guard-fixture must not target OneDrive or sensitive user folders');
+  if (
+    hasOneDriveSegment(lexicalTarget) ||
+    hasSensitiveUserFolder(lexicalTarget)
+  ) {
+    throw new Error(
+      'FIXTURE_FORBIDDEN_LOCATION: --cycle-guard-fixture must not target OneDrive or sensitive user folders',
+    );
   }
   const repoReal = await realpath(repoRoot);
-  if (!allowRepoInternal && (insideDir(repoReal, lexicalTarget) || insideDir(path.resolve(repoRoot), lexicalTarget))) {
-    throw new Error('FIXTURE_INSIDE_REPO: --cycle-guard-fixture must be an external file outside the repo');
+  if (
+    !allowRepoInternal &&
+    (insideDir(repoReal, lexicalTarget) ||
+      insideDir(path.resolve(repoRoot), lexicalTarget))
+  ) {
+    throw new Error(
+      'FIXTURE_INSIDE_REPO: --cycle-guard-fixture must be an external file outside the repo',
+    );
   }
-  const { deepestExisting, lastInfo } = await walkExistingNoSymlinkAncestors(lexicalTarget, {
-    errorPrefix: 'FIXTURE',
-    stopOnMissing: false
-  });
+  const { deepestExisting, lastInfo } = await walkExistingNoSymlinkAncestors(
+    lexicalTarget,
+    {
+      errorPrefix: 'FIXTURE',
+      stopOnMissing: false,
+    },
+  );
   if (!lastInfo || !lastInfo.isFile()) {
-    throw new Error('FIXTURE_NOT_REGULAR_FILE: --cycle-guard-fixture must be a regular non-symlink file');
+    throw new Error(
+      'FIXTURE_NOT_REGULAR_FILE: --cycle-guard-fixture must be a regular non-symlink file',
+    );
   }
   const realFile = await realpath(deepestExisting);
   if (hasOneDriveSegment(realFile) || hasSensitiveUserFolder(realFile)) {
-    throw new Error('FIXTURE_FORBIDDEN_LOCATION: resolved --cycle-guard-fixture lands in OneDrive or a sensitive user folder');
+    throw new Error(
+      'FIXTURE_FORBIDDEN_LOCATION: resolved --cycle-guard-fixture lands in OneDrive or a sensitive user folder',
+    );
   }
   if (!allowRepoInternal && insideDir(repoReal, realFile)) {
-    throw new Error('FIXTURE_INSIDE_REPO: resolved --cycle-guard-fixture lands inside the repository root');
+    throw new Error(
+      'FIXTURE_INSIDE_REPO: resolved --cycle-guard-fixture lands inside the repository root',
+    );
   }
   return { lexicalTarget, realFile, info: lastInfo };
 }
 
-async function resolveSafeNewEvidenceDir(rawDir, { repoRoot = REPO_ROOT, sandbox = null } = {}) {
+async function resolveSafeNewEvidenceDir(
+  rawDir,
+  { repoRoot = REPO_ROOT, sandbox = null } = {},
+) {
   const lexicalTarget = path.resolve(rawDir);
-  if (hasOneDriveSegment(lexicalTarget) || hasSensitiveUserFolder(lexicalTarget)) {
-    throw new Error('EVIDENCE_FORBIDDEN_LOCATION: --evidence-dir must not target OneDrive or sensitive user folders');
+  if (
+    hasOneDriveSegment(lexicalTarget) ||
+    hasSensitiveUserFolder(lexicalTarget)
+  ) {
+    throw new Error(
+      'EVIDENCE_FORBIDDEN_LOCATION: --evidence-dir must not target OneDrive or sensitive user folders',
+    );
   }
   const repoReal = await realpath(repoRoot);
-  if (insideDir(repoReal, lexicalTarget) || insideDir(path.resolve(repoRoot), lexicalTarget)) {
-    throw new Error('EVIDENCE_INSIDE_REPO: --evidence-dir must be outside the repository root');
+  if (
+    insideDir(repoReal, lexicalTarget) ||
+    insideDir(path.resolve(repoRoot), lexicalTarget)
+  ) {
+    throw new Error(
+      'EVIDENCE_INSIDE_REPO: --evidence-dir must be outside the repository root',
+    );
   }
   if (sandbox && insideDir(sandbox, lexicalTarget)) {
-    throw new Error('EVIDENCE_INSIDE_SANDBOX: --evidence-dir must be outside the disposable sandbox');
+    throw new Error(
+      'EVIDENCE_INSIDE_SANDBOX: --evidence-dir must be outside the disposable sandbox',
+    );
   }
 
   try {
     await lstat(lexicalTarget);
-    throw new Error('EVIDENCE_ALREADY_EXISTS: --evidence-dir already exists; pass a brand-new unique path to avoid overwriting prior evidence');
+    throw new Error(
+      'EVIDENCE_ALREADY_EXISTS: --evidence-dir already exists; pass a brand-new unique path to avoid overwriting prior evidence',
+    );
   } catch (err) {
     if (err.code !== 'ENOENT') throw err;
   }
 
-  const { deepestExisting, missingSegments } = await walkExistingNoSymlinkAncestors(lexicalTarget, {
-    errorPrefix: 'EVIDENCE',
-    stopOnMissing: true
-  });
+  const { deepestExisting, missingSegments } =
+    await walkExistingNoSymlinkAncestors(lexicalTarget, {
+      errorPrefix: 'EVIDENCE',
+      stopOnMissing: true,
+    });
 
   const realParent = await realpath(deepestExisting);
   const realCandidate = path.join(realParent, ...missingSegments);
   if (insideDir(repoReal, realCandidate)) {
-    throw new Error('EVIDENCE_INSIDE_REPO: resolved --evidence-dir lands inside the repository root');
+    throw new Error(
+      'EVIDENCE_INSIDE_REPO: resolved --evidence-dir lands inside the repository root',
+    );
   }
   if (sandbox && insideDir(sandbox, realCandidate)) {
-    throw new Error('EVIDENCE_INSIDE_SANDBOX: resolved --evidence-dir lands inside the disposable sandbox');
+    throw new Error(
+      'EVIDENCE_INSIDE_SANDBOX: resolved --evidence-dir lands inside the disposable sandbox',
+    );
   }
-  if (hasOneDriveSegment(realCandidate) || hasSensitiveUserFolder(realCandidate)) {
-    throw new Error('EVIDENCE_FORBIDDEN_LOCATION: resolved --evidence-dir lands in OneDrive or a sensitive user folder');
+  if (
+    hasOneDriveSegment(realCandidate) ||
+    hasSensitiveUserFolder(realCandidate)
+  ) {
+    throw new Error(
+      'EVIDENCE_FORBIDDEN_LOCATION: resolved --evidence-dir lands in OneDrive or a sensitive user folder',
+    );
   }
 
   return { lexicalTarget, deepestExisting, missingSegments, realCandidate };
 }
 
-async function createExclusiveEvidenceDir(rawDir, { repoRoot = REPO_ROOT, sandbox = null } = {}) {
+async function createExclusiveEvidenceDir(
+  rawDir,
+  { repoRoot = REPO_ROOT, sandbox = null } = {},
+) {
   const plan = await resolveSafeNewEvidenceDir(rawDir, { repoRoot, sandbox });
   let cursor = plan.deepestExisting;
   for (const seg of plan.missingSegments) {
@@ -297,7 +415,23 @@ function buildIsolatedEnv(sandboxRoot) {
   const cacheDir = path.join(envRoot, 'cache');
   const appData = path.join(envRoot, 'appdata');
   const localAppData = path.join(envRoot, 'localappdata');
-  const allowKeys = ['PATH', 'Path', 'PATHEXT', 'COMSPEC', 'ComSpec', 'SystemRoot', 'SYSTEMROOT', 'WINDIR', 'windir', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE', 'OS', 'LANG', 'LC_ALL', 'TERM'];
+  const allowKeys = [
+    'PATH',
+    'Path',
+    'PATHEXT',
+    'COMSPEC',
+    'ComSpec',
+    'SystemRoot',
+    'SYSTEMROOT',
+    'WINDIR',
+    'windir',
+    'NUMBER_OF_PROCESSORS',
+    'PROCESSOR_ARCHITECTURE',
+    'OS',
+    'LANG',
+    'LC_ALL',
+    'TERM',
+  ];
   const env = {};
   for (const k of allowKeys) {
     if (process.env[k] !== undefined && !STRIP_ENV_RE.test(k)) {
@@ -323,18 +457,37 @@ function buildIsolatedEnv(sandboxRoot) {
     GIT_TERMINAL_PROMPT: '0',
     GIT_CONFIG_NOSYSTEM: '1',
     npm_config_offline: 'true',
-    RECRUITING_COPILOT_OFFLINE_VERIFY: '1'
+    RECRUITING_COPILOT_OFFLINE_VERIFY: '1',
   });
-  return { env, homeDir, dirs: [tmpDir, homeDir, configDir, dataDir, cacheDir, appData, localAppData] };
+  return {
+    env,
+    homeDir,
+    dirs: [
+      tmpDir,
+      homeDir,
+      configDir,
+      dataDir,
+      cacheDir,
+      appData,
+      localAppData,
+    ],
+  };
 }
 
-export function evaluateNodeCheckOutput({ exitCode, stdout, shellExecuted = false, shellPassed = false }) {
+export function evaluateNodeCheckOutput({
+  exitCode,
+  stdout,
+  shellExecuted = false,
+  shellPassed = false,
+}) {
   const guardrailsOk = /^PASS: repo guardrails \(0 violations\)$/m.test(stdout);
-  const commentRatchetOk = /^PASS: comment ratchet(?: \([^\r\n]+\))?\r?$/m.test(stdout);
+  const commentRatchetOk = /^PASS: comment ratchet(?: \([^\r\n]+\))?\r?$/m.test(
+    stdout,
+  );
   const sectionNames = [
     { key: 'unit', heading: '==> 2/5 unit, CLI, UI, and sync tests' },
     { key: 'rounds', heading: '==> 3/5 rounds web behavior tests' },
-    { key: 'deployUi', heading: '==> 4/5 deploy UI tests' }
+    { key: 'deployUi', heading: '==> 4/5 deploy UI tests' },
   ];
   const sections = {};
   let allSectionsStrictOk = true;
@@ -345,25 +498,43 @@ export function evaluateNodeCheckOutput({ exitCode, stdout, shellExecuted = fals
       allSectionsStrictOk = false;
       continue;
     }
-    const nextHeadingIdx = stdout.indexOf('==> ', startIdx + sectionNames[i].heading.length);
-    const slice = nextHeadingIdx >= 0 ? stdout.slice(startIdx, nextHeadingIdx) : stdout.slice(startIdx);
+    const nextHeadingIdx = stdout.indexOf(
+      '==> ',
+      startIdx + sectionNames[i].heading.length,
+    );
+    const slice =
+      nextHeadingIdx >= 0
+        ? stdout.slice(startIdx, nextHeadingIdx)
+        : stdout.slice(startIdx);
     const counts = {};
-    for (const m of slice.matchAll(/^(?:ℹ|#)\s+(tests|pass|fail|cancelled|skipped|todo)\s+(\d+)\r?$/gm)) {
+    for (const m of slice.matchAll(
+      /^(?:ℹ|#)\s+(tests|pass|fail|cancelled|skipped|todo)\s+(\d+)\r?$/gm,
+    )) {
       counts[m[1]] = Number(m[2]);
     }
-    const hasAll = ['tests', 'pass', 'fail', 'cancelled', 'skipped', 'todo'].every(k => Number.isInteger(counts[k]));
-    const ok = hasAll
-      && counts.tests > 0
-      && counts.pass === counts.tests
-      && counts.fail === 0
-      && counts.cancelled === 0
-      && counts.skipped === 0
-      && counts.todo === 0;
+    const hasAll = [
+      'tests',
+      'pass',
+      'fail',
+      'cancelled',
+      'skipped',
+      'todo',
+    ].every((k) => Number.isInteger(counts[k]));
+    const ok =
+      hasAll &&
+      counts.tests > 0 &&
+      counts.pass === counts.tests &&
+      counts.fail === 0 &&
+      counts.cancelled === 0 &&
+      counts.skipped === 0 &&
+      counts.todo === 0;
     sections[sectionNames[i].key] = { found: true, hasAll, counts, ok };
     if (!ok) allSectionsStrictOk = false;
   }
-  const nodeStepsOk = exitCode === 0 && guardrailsOk && commentRatchetOk && allSectionsStrictOk;
-  const allChecksPassed = nodeStepsOk && shellExecuted === true && shellPassed === true;
+  const nodeStepsOk =
+    exitCode === 0 && guardrailsOk && commentRatchetOk && allSectionsStrictOk;
+  const allChecksPassed =
+    nodeStepsOk && shellExecuted === true && shellPassed === true;
   return {
     ok: nodeStepsOk,
     guardrailsOk,
@@ -371,11 +542,14 @@ export function evaluateNodeCheckOutput({ exitCode, stdout, shellExecuted = fals
     sections,
     shellExecuted: shellExecuted === true,
     shellPassed: shellPassed === true,
-    allChecksPassed
+    allChecksPassed,
   };
 }
 
-export async function runIsolatedNodeCheck(root = REPO_ROOT, { evidenceDir = null } = {}) {
+export async function runIsolatedNodeCheck(
+  root = REPO_ROOT,
+  { evidenceDir = null } = {},
+) {
   const realHomeBefore = os.homedir();
   let sandbox = null;
   try {
@@ -383,30 +557,43 @@ export async function runIsolatedNodeCheck(root = REPO_ROOT, { evidenceDir = nul
     const { env, homeDir, dirs } = buildIsolatedEnv(sandbox);
     for (const dir of dirs) await mkdir(dir, { recursive: true });
 
-    const probeHome = runCmd(process.execPath, ['-e', 'console.log(require("node:os").homedir())'], { cwd: root, env, timeout: 10000 });
+    const probeHome = runCmd(
+      process.execPath,
+      ['-e', 'console.log(require("node:os").homedir())'],
+      { cwd: root, env, timeout: 10000 },
+    );
     const observedFakeHome = probeHome.stdout.trim();
-    const fakeHomeIsolated = probeHome.status === 0
-      && path.resolve(observedFakeHome) === path.resolve(homeDir)
-      && path.resolve(observedFakeHome) !== path.resolve(realHomeBefore);
+    const fakeHomeIsolated =
+      probeHome.status === 0 &&
+      path.resolve(observedFakeHome) === path.resolve(homeDir) &&
+      path.resolve(observedFakeHome) !== path.resolve(realHomeBefore);
     if (!fakeHomeIsolated) {
       return {
         ok: false,
         allChecksPassed: false,
         code: 'FAKE_HOME_ISOLATION_FAILED',
-        observedMatchesExpected: path.resolve(observedFakeHome) === path.resolve(homeDir),
-        differsFromRealHome: path.resolve(observedFakeHome) !== path.resolve(realHomeBefore)
+        observedMatchesExpected:
+          path.resolve(observedFakeHome) === path.resolve(homeDir),
+        differsFromRealHome:
+          path.resolve(observedFakeHome) !== path.resolve(realHomeBefore),
       };
     }
 
-    const checkAll = runCmd(process.execPath, ['scripts/check-all.mjs', '--skip-shell'], {
-      cwd: root,
-      env,
-      timeout: 300000
-    });
+    const checkAll = runCmd(
+      process.execPath,
+      ['scripts/check-all.mjs', '--skip-shell'],
+      {
+        cwd: root,
+        env,
+        timeout: 300000,
+      },
+    );
     const combined = `${checkAll.stdout}\n${checkAll.stderr}`;
     let fakeBusyDirCreated = false;
     try {
-      fakeBusyDirCreated = (await lstat(path.join(homeDir, '.recruit-browser'))).isDirectory();
+      fakeBusyDirCreated = (
+        await lstat(path.join(homeDir, '.recruit-browser'))
+      ).isDirectory();
     } catch {
       fakeBusyDirCreated = false;
     }
@@ -414,24 +601,39 @@ export async function runIsolatedNodeCheck(root = REPO_ROOT, { evidenceDir = nul
       exitCode: checkAll.status,
       stdout: combined,
       shellExecuted: false,
-      shellPassed: false
+      shellPassed: false,
     });
     const isolationProof = {
       fakeHomeSentinelOk: fakeHomeIsolated,
-      fakeBusyDirCreatedInSandbox: fakeBusyDirCreated
+      fakeBusyDirCreatedInSandbox: fakeBusyDirCreated,
     };
     const result = {
       ...evaluated,
-      ok: evaluated.ok && isolationProof.fakeHomeSentinelOk && isolationProof.fakeBusyDirCreatedInSandbox,
+      ok:
+        evaluated.ok &&
+        isolationProof.fakeHomeSentinelOk &&
+        isolationProof.fakeBusyDirCreatedInSandbox,
       exitCode: checkAll.status,
       durationMs: checkAll.durationMs,
-      isolationProof
+      isolationProof,
     };
 
     if (evidenceDir) {
-      const redacted = redact(combined, [[REPO_ROOT, '<repo>'], [sandbox, '<sandbox>'], [homeDir, '<fake-home>']]);
-      await writeFile(path.join(evidenceDir, 'node-check.log'), `${redacted}\n`, 'utf8');
-      await writeFile(path.join(evidenceDir, 'node-check.json'), `${JSON.stringify(result, null, 2)}\n`, 'utf8');
+      const redacted = redact(combined, [
+        [REPO_ROOT, '<repo>'],
+        [sandbox, '<sandbox>'],
+        [homeDir, '<fake-home>'],
+      ]);
+      await writeFile(
+        path.join(evidenceDir, 'node-check.log'),
+        `${redacted}\n`,
+        'utf8',
+      );
+      await writeFile(
+        path.join(evidenceDir, 'node-check.json'),
+        `${JSON.stringify(result, null, 2)}\n`,
+        'utf8',
+      );
     }
     return result;
   } finally {
@@ -441,7 +643,11 @@ export async function runIsolatedNodeCheck(root = REPO_ROOT, { evidenceDir = nul
   }
 }
 
-function runCmd(cmd, args, { cwd = REPO_ROOT, env = process.env, timeout = 30000 } = {}) {
+function runCmd(
+  cmd,
+  args,
+  { cwd = REPO_ROOT, env = process.env, timeout = 30000 } = {},
+) {
   const started = Date.now();
   const res = spawnSync(cmd, args, {
     cwd,
@@ -449,13 +655,15 @@ function runCmd(cmd, args, { cwd = REPO_ROOT, env = process.env, timeout = 30000
     encoding: 'utf8',
     timeout,
     windowsHide: true,
-    maxBuffer: 8 * 1024 * 1024
+    maxBuffer: 8 * 1024 * 1024,
   });
   return {
     status: res.error ? -1 : (res.status ?? 1),
     stdout: res.stdout ?? '',
-    stderr: res.error ? `${res.stderr ?? ''}\n${res.error.message}`.trim() : (res.stderr ?? ''),
-    durationMs: Date.now() - started
+    stderr: res.error
+      ? `${res.stderr ?? ''}\n${res.error.message}`.trim()
+      : (res.stderr ?? ''),
+    durationMs: Date.now() - started,
   };
 }
 
@@ -473,13 +681,19 @@ export async function checkHostParity(root = REPO_ROOT) {
 
 export async function runDoctor(root = REPO_ROOT) {
   const checks = [];
-  const add = (name, ok, detail, severity = 'error') => checks.push({ name, ok, severity, detail });
+  const add = (name, ok, detail, severity = 'error') =>
+    checks.push({ name, ok, severity, detail });
 
   const nodeMajor = Number(process.versions.node.split('.')[0]);
-  add('node-version', nodeMajor >= 22, { version: process.version, required: '>=22' });
+  add('node-version', nodeMajor >= 22, {
+    version: process.version,
+    required: '>=22',
+  });
 
   const gitRes = runCmd('git', ['--version'], { cwd: root });
-  add('git-available', gitRes.status === 0, { version: gitRes.stdout.trim() || gitRes.stderr.trim() });
+  add('git-available', gitRes.status === 0, {
+    version: gitRes.stdout.trim() || gitRes.stderr.trim(),
+  });
 
   const shRes = runCmd('sh', ['-c', 'exit 0'], { cwd: root });
   add(
@@ -487,22 +701,32 @@ export async function runDoctor(root = REPO_ROOT) {
     shRes.status === 0,
     {
       available: shRes.status === 0,
-      note: shRes.status === 0
-        ? 'sh available for POSIX shell tests'
-        : 'sh not in PATH; run verify-offline.mjs check (runs isolated Node steps 1-4 + WSL Linux ext4 shell step 5)'
+      note:
+        shRes.status === 0
+          ? 'sh available for POSIX shell tests'
+          : 'sh not in PATH; run verify-offline.mjs check (runs isolated Node steps 1-4 + WSL Linux ext4 shell step 5)',
     },
-    'warn'
+    'warn',
   );
 
-  const pkg = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
-  const lock = JSON.parse(await readFile(path.join(root, 'package-lock.json'), 'utf8'));
-  const plugin = JSON.parse(await readFile(path.join(root, '.claude-plugin', 'plugin.json'), 'utf8'));
-  const versionsMatch = pkg.version === lock.version && pkg.version === lock.packages?.['']?.version && pkg.version === plugin.version;
+  const pkg = JSON.parse(
+    await readFile(path.join(root, 'package.json'), 'utf8'),
+  );
+  const lock = JSON.parse(
+    await readFile(path.join(root, 'package-lock.json'), 'utf8'),
+  );
+  const plugin = JSON.parse(
+    await readFile(path.join(root, '.claude-plugin', 'plugin.json'), 'utf8'),
+  );
+  const versionsMatch =
+    pkg.version === lock.version &&
+    pkg.version === lock.packages?.['']?.version &&
+    pkg.version === plugin.version;
   add('version-sync', versionsMatch, {
     package: pkg.version,
     lock: lock.version,
     lockRoot: lock.packages?.['']?.version,
-    plugin: plugin.version
+    plugin: plugin.version,
   });
 
   const dirtyRoot = [];
@@ -514,17 +738,26 @@ export async function runDoctor(root = REPO_ROOT) {
       if (error.code !== 'ENOENT') throw error;
     }
   }
-  add('template-root-clean', dirtyRoot.length === 0, { forbiddenPresent: dirtyRoot });
+  add('template-root-clean', dirtyRoot.length === 0, {
+    forbiddenPresent: dirtyRoot,
+  });
 
   const guardrails = checkRepoGuardrails(root);
-  add('repo-guardrails', guardrails.ok, { violations: guardrails.violations.length });
+  add('repo-guardrails', guardrails.ok, {
+    violations: guardrails.violations.length,
+  });
 
   const parity = await checkHostParity(root);
-  add('host-parity', parity.ok, { skillsChecked: parity.skillsChecked, issues: parity.issues.length });
+  add('host-parity', parity.ok, {
+    skillsChecked: parity.skillsChecked,
+    issues: parity.issues.length,
+  });
 
   let cycleGuardShipped = false;
   try {
-    await lstat(path.join(root, 'skills', 'recruit-daily', 'scripts', 'cycle_guard.py'));
+    await lstat(
+      path.join(root, 'skills', 'recruit-daily', 'scripts', 'cycle_guard.py'),
+    );
     cycleGuardShipped = true;
   } catch {
     cycleGuardShipped = false;
@@ -536,23 +769,27 @@ export async function runDoctor(root = REPO_ROOT) {
       bundledInRepo: cycleGuardShipped,
       note: cycleGuardShipped
         ? 'present'
-        : 'NOT shipped in this repository; OneDrive/production extensions are intentionally excluded'
+        : 'NOT shipped in this repository; OneDrive/production extensions are intentionally excluded',
     },
-    'info'
+    'info',
   );
 
   const headRes = runCmd('git', ['rev-parse', 'HEAD'], { cwd: root });
   const branchRes = runCmd('git', ['branch', '--show-current'], { cwd: root });
-  const ok = checks.every(item => item.ok || item.severity !== 'error');
+  const ok = checks.every((item) => item.ok || item.severity !== 'error');
   return {
     ok,
     repoHead: headRes.status === 0 ? headRes.stdout.trim() : 'unknown',
     branch: branchRes.status === 0 ? branchRes.stdout.trim() : 'detached',
-    checks
+    checks,
   };
 }
 
-function makeSyntheticContext({ extraLines = 0, jdPath = '01-jd/eng-be.md', internalPath = '01-jd/_internal/eng-be.md' } = {}) {
+function makeSyntheticContext({
+  extraLines = 0,
+  jdPath = '01-jd/eng-be.md',
+  internalPath = '01-jd/_internal/eng-be.md',
+} = {}) {
   const lines = [
     '# 合成离线验证工作区',
     '',
@@ -565,10 +802,12 @@ function makeSyntheticContext({ extraLines = 0, jdPath = '01-jd/eng-be.md', inte
     `| ENG-BE | 合成后端岗 | 最高 | 在招 | ${jdPath} | ${internalPath} | 2026-12-01 初始化 |`,
     '| ART-TA | 合成技术美术岗 | 常规 | 在招 | 01-jd/art-ta.md | 01-jd/_internal/art-ta.md | 2026-12-01 初始化 |',
     '| OLD-DEV | 合成旧研发岗 | 停 | 暂停 | — | — | 2026-12-01 暂停 |',
-    ''
+    '',
   ];
   for (let i = 0; i < extraLines; i++) {
-    lines.push(`合成预算填充行 ${String(i + 1).padStart(3, '0')} —— 仅用于验证上下文体积与行数阈值告警。`);
+    lines.push(
+      `合成预算填充行 ${String(i + 1).padStart(3, '0')} —— 仅用于验证上下文体积与行数阈值告警。`,
+    );
   }
   return `${lines.join('\n')}\n`;
 }
@@ -582,10 +821,12 @@ function makeSyntheticInternal({ extraLines = 0 } = {}) {
     '- 无效词：纯前端',
     '- 积极信号：高并发实操',
     '- 拒绝模式：无后端经验',
-    ''
+    '',
   ];
   for (let i = 0; i < extraLines; i++) {
-    lines.push(`合成对内档案填充行 ${String(i + 1).padStart(3, '0')} —— 仅用于验证对内档案预算告警。`);
+    lines.push(
+      `合成对内档案填充行 ${String(i + 1).padStart(3, '0')} —— 仅用于验证对内档案预算告警。`,
+    );
   }
   return `${lines.join('\n')}\n`;
 }
@@ -596,29 +837,77 @@ async function seedSyntheticWorkspace(ws) {
   await mkdir(path.join(ws, '_shared'), { recursive: true });
   await mkdir(path.join(ws, 'docs'), { recursive: true });
   await writeFile(path.join(ws, 'CONTEXT.md'), makeSyntheticContext(), 'utf8');
-  await writeFile(path.join(ws, '01-jd', 'eng-be.md'), '# 合成后端 JD\n', 'utf8');
-  await writeFile(path.join(ws, '01-jd', 'art-ta.md'), '# 合成技术美术 JD\n', 'utf8');
-  await writeFile(path.join(ws, '01-jd', '_internal', 'eng-be.md'), makeSyntheticInternal(), 'utf8');
-  await writeFile(path.join(ws, '01-jd', '_internal', 'art-ta.md'), makeSyntheticInternal(), 'utf8');
-  await writeFile(path.join(ws, 'docs', 'CHANGELOG.md'), '# CHANGELOG\n\n- 2026-12-01 初始化合成工作区\n', 'utf8');
+  await writeFile(
+    path.join(ws, '01-jd', 'eng-be.md'),
+    '# 合成后端 JD\n',
+    'utf8',
+  );
+  await writeFile(
+    path.join(ws, '01-jd', 'art-ta.md'),
+    '# 合成技术美术 JD\n',
+    'utf8',
+  );
+  await writeFile(
+    path.join(ws, '01-jd', '_internal', 'eng-be.md'),
+    makeSyntheticInternal(),
+    'utf8',
+  );
+  await writeFile(
+    path.join(ws, '01-jd', '_internal', 'art-ta.md'),
+    makeSyntheticInternal(),
+    'utf8',
+  );
+  await writeFile(
+    path.join(ws, 'docs', 'CHANGELOG.md'),
+    '# CHANGELOG\n\n- 2026-12-01 初始化合成工作区\n',
+    'utf8',
+  );
   await writeFile(
     path.join(ws, '_shared', 'recruit-board.config.json'),
-    `${JSON.stringify({
-      schemaVersion: 1,
-      statusStages: { '已放弃-offer后未入职': 'ended' },
-      roleAliases: { '旧合成后端': '合成后端岗' }
-    }, null, 2)}\n`,
-    'utf8'
+    `${JSON.stringify(
+      {
+        schemaVersion: 1,
+        statusStages: { '已放弃-offer后未入职': 'ended' },
+        roleAliases: { 旧合成后端: '合成后端岗' },
+      },
+      null,
+      2,
+    )}\n`,
+    'utf8',
   );
   const initialCsv = serializeCSV(
     LEDGER_COLUMNS,
     [
-      ['1', '合成甲', '旧合成后端', '5年合成后端', 'A', '已回复', '20261201synth', '', '初始记录'],
-      ['2', '合成乙', '合成后端岗', '4年合成后端', 'B', '已排除', '20261201synth', '', '终态保护样本']
+      [
+        '1',
+        '合成甲',
+        '旧合成后端',
+        '5年合成后端',
+        'A',
+        '已回复',
+        '20261201synth',
+        '',
+        '初始记录',
+      ],
+      [
+        '2',
+        '合成乙',
+        '合成后端岗',
+        '4年合成后端',
+        'B',
+        '已排除',
+        '20261201synth',
+        '',
+        '终态保护样本',
+      ],
     ],
-    { bom: true, eol: '\r\n' }
+    { bom: true, eol: '\r\n' },
   );
-  await writeFile(path.join(ws, '02-sourcing', 'dedup-ledger.csv'), initialCsv, 'utf8');
+  await writeFile(
+    path.join(ws, '02-sourcing', 'dedup-ledger.csv'),
+    initialCsv,
+    'utf8',
+  );
   return initialCsv;
 }
 
@@ -648,21 +937,40 @@ function parseFlags(argv) {
 
 function findPython() {
   for (const bin of ['python3', 'python']) {
-    const res = runCmd(bin, ['-B', '-c', 'import sys; print(sys.version_info[0])'], { timeout: 10000 });
+    const res = runCmd(
+      bin,
+      ['-B', '-c', 'import sys; print(sys.version_info[0])'],
+      { timeout: 10000 },
+    );
     if (res.status === 0 && Number(res.stdout.trim()) >= 3) return bin;
   }
   return null;
 }
 
-export async function verifyCycleGuardContract(filePath, { sandboxDir = null, allowRepoInternal = false } = {}) {
-  const { realFile, info } = await resolveSafeExternalInputFile(filePath, { repoRoot: REPO_ROOT, allowRepoInternal });
+export async function verifyCycleGuardContract(
+  filePath,
+  { sandboxDir = null, allowRepoInternal = false } = {},
+) {
+  const { realFile, info } = await resolveSafeExternalInputFile(filePath, {
+    repoRoot: REPO_ROOT,
+    allowRepoInternal,
+  });
 
-  const handle = await open(realFile, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  const handle = await open(
+    realFile,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+  );
   let rawBytes;
   try {
     const opened = await handle.stat();
-    if (!opened.isFile() || opened.dev !== info.dev || opened.ino !== info.ino) {
-      throw new Error('FIXTURE_CHANGED: --cycle-guard-fixture changed during open; aborting read');
+    if (
+      !opened.isFile() ||
+      opened.dev !== info.dev ||
+      opened.ino !== info.ino
+    ) {
+      throw new Error(
+        'FIXTURE_CHANGED: --cycle-guard-fixture changed during open; aborting read',
+      );
     }
     rawBytes = await handle.readFile();
   } finally {
@@ -671,7 +979,11 @@ export async function verifyCycleGuardContract(filePath, { sandboxDir = null, al
 
   let target = realFile;
   if (sandboxDir) {
-    target = path.join(sandboxDir, 'cycle-guard-contract', path.basename(realFile));
+    target = path.join(
+      sandboxDir,
+      'cycle-guard-contract',
+      path.basename(realFile),
+    );
     await mkdir(path.dirname(target), { recursive: true });
     await writeFile(target, rawBytes);
   }
@@ -686,7 +998,8 @@ export async function verifyCycleGuardContract(filePath, { sandboxDir = null, al
       scope: 'external-optional-contract-only',
       budgetCoverageVerified: false,
       sha256Prefix: hash.slice(0, 12),
-      message: 'Python 3 is required to statically parse cycle_guard syntax (ast.parse, zero execution).'
+      message:
+        'Python 3 is required to statically parse cycle_guard syntax (ast.parse, zero execution).',
     };
   }
 
@@ -710,13 +1023,16 @@ export async function verifyCycleGuardContract(filePath, { sandboxDir = null, al
         '            docstring_nodes.add(id(node.body[0].value))',
         'defined_funcs = sorted({n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))})',
         'lock_consts = sorted({n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docstring_nodes and "recruit-cycle.lock" in n.value})',
-        'print(json.dumps({"syntaxValid": True, "definedFunctions": defined_funcs, "lockConstants": lock_consts}))'
+        'print(json.dumps({"syntaxValid": True, "definedFunctions": defined_funcs, "lockConstants": lock_consts}))',
       ].join('\n'),
-      target
+      target,
     ],
-    { timeout: 10000 }
+    { timeout: 10000 },
   );
-  const astJson = parseJsonSafe(astCheck.stdout) ?? { syntaxValid: false, msg: astCheck.stderr.trim() || 'parse failed' };
+  const astJson = parseJsonSafe(astCheck.stdout) ?? {
+    syntaxValid: false,
+    msg: astCheck.stderr.trim() || 'parse failed',
+  };
   if (astCheck.status !== 0 || !astJson.syntaxValid) {
     return {
       ok: false,
@@ -725,13 +1041,19 @@ export async function verifyCycleGuardContract(filePath, { sandboxDir = null, al
       budgetCoverageVerified: false,
       sha256Prefix: hash.slice(0, 12),
       syntaxValid: false,
-      syntaxError: astJson
+      syntaxError: astJson,
     };
   }
 
-  const definedFuncs = Array.isArray(astJson.definedFunctions) ? astJson.definedFunctions : [];
-  const lockConstants = Array.isArray(astJson.lockConstants) ? astJson.lockConstants : [];
-  const missingFunctions = CYCLE_GUARD_REQUIRED_FUNCS.filter(fn => !definedFuncs.includes(fn));
+  const definedFuncs = Array.isArray(astJson.definedFunctions)
+    ? astJson.definedFunctions
+    : [];
+  const lockConstants = Array.isArray(astJson.lockConstants)
+    ? astJson.lockConstants
+    : [];
+  const missingFunctions = CYCLE_GUARD_REQUIRED_FUNCS.filter(
+    (fn) => !definedFuncs.includes(fn),
+  );
   const hasLockConstant = lockConstants.length > 0;
   if (missingFunctions.length > 0 || !hasLockConstant) {
     return {
@@ -745,7 +1067,7 @@ export async function verifyCycleGuardContract(filePath, { sandboxDir = null, al
       missingFunctions,
       hasLockConstant,
       requiredLockConstant: CYCLE_GUARD_REQUIRED_LOCK_CONST,
-      note: 'Comments, docstrings, or placeholders cannot satisfy the AST contract; real def begin/finish and a non-docstring recruit-cycle.lock string constant are required.'
+      note: 'Comments, docstrings, or placeholders cannot satisfy the AST contract; real def begin/finish and a non-docstring recruit-cycle.lock string constant are required.',
     };
   }
 
@@ -760,28 +1082,42 @@ export async function verifyCycleGuardContract(filePath, { sandboxDir = null, al
     missingFunctions: [],
     hasLockConstant: true,
     lockConstantCount: lockConstants.length,
-    note: 'Static Python AST check of real function defs (begin/finish) and non-docstring recruit-cycle.lock string constants only; does NOT execute the script or verify runtime daily-budget enforcement.'
+    note: 'Static Python AST check of real function defs (begin/finish) and non-docstring recruit-cycle.lock string constants only; does NOT execute the script or verify runtime daily-budget enforcement.',
   };
 }
 
-export function evaluateWslShellOutcome({ exitCode, stdout, wslWorkDir, wslCleaned }) {
+export function evaluateWslShellOutcome({
+  exitCode,
+  stdout,
+  wslWorkDir,
+  wslCleaned,
+}) {
   const installExitMatch = stdout.match(/^INSTALL_TEST_EXIT=(\d+)$/m);
   const registerExitMatch = stdout.match(/^REGISTER_TEST_EXIT=(\d+)$/m);
-  const installDependenciesExit = installExitMatch ? Number(installExitMatch[1]) : null;
-  const registerWorkspaceSkillsExit = registerExitMatch ? Number(registerExitMatch[1]) : null;
-  const installDependenciesPassed = /^PASS: install-dependencies$/m.test(stdout);
-  const registerWorkspaceSkillsPassed = /^PASS: register-workspace-skills$/m.test(stdout);
+  const installDependenciesExit = installExitMatch
+    ? Number(installExitMatch[1])
+    : null;
+  const registerWorkspaceSkillsExit = registerExitMatch
+    ? Number(registerExitMatch[1])
+    : null;
+  const installDependenciesPassed = /^PASS: install-dependencies$/m.test(
+    stdout,
+  );
+  const registerWorkspaceSkillsPassed =
+    /^PASS: register-workspace-skills$/m.test(stdout);
   const sentinelPassed = /^WSL_SHELL_PASS=1$/m.test(stdout);
-  const workDirCaptured = typeof wslWorkDir === 'string' && wslWorkDir.trim().length > 0;
+  const workDirCaptured =
+    typeof wslWorkDir === 'string' && wslWorkDir.trim().length > 0;
   const cleanupVerified = wslCleaned === true;
-  const ok = exitCode === 0
-    && installDependenciesExit === 0
-    && installDependenciesPassed
-    && registerWorkspaceSkillsExit === 0
-    && registerWorkspaceSkillsPassed
-    && sentinelPassed
-    && workDirCaptured
-    && cleanupVerified;
+  const ok =
+    exitCode === 0 &&
+    installDependenciesExit === 0 &&
+    installDependenciesPassed &&
+    registerWorkspaceSkillsExit === 0 &&
+    registerWorkspaceSkillsPassed &&
+    sentinelPassed &&
+    workDirCaptured &&
+    cleanupVerified;
   return {
     ok,
     installDependenciesExit,
@@ -790,17 +1126,24 @@ export function evaluateWslShellOutcome({ exitCode, stdout, wslWorkDir, wslClean
     registerWorkspaceSkillsPassed,
     sentinelPassed,
     workDirCaptured,
-    wslWorkDirRemoved: wslCleaned
+    wslWorkDirRemoved: wslCleaned,
   };
 }
 
-export async function runWslShell(root = REPO_ROOT, { evidenceDir = null } = {}) {
-  const probe = runCmd('wsl', ['-e', 'sh', '-c', 'df -T /tmp | tail -n 1'], { cwd: root, timeout: 60000 });
+export async function runWslShell(
+  root = REPO_ROOT,
+  { evidenceDir = null } = {},
+) {
+  const probe = runCmd('wsl', ['-e', 'sh', '-c', 'df -T /tmp | tail -n 1'], {
+    cwd: root,
+    timeout: 60000,
+  });
   if (probe.status !== 0) {
     return {
       ok: false,
       code: 'WSL_UNAVAILABLE',
-      detail: probe.stderr.trim() || probe.stdout.trim() || 'wsl command failed'
+      detail:
+        probe.stderr.trim() || probe.stdout.trim() || 'wsl command failed',
     };
   }
   const dfLine = probe.stdout.trim().split(/\r?\n/).pop() ?? '';
@@ -813,16 +1156,19 @@ export async function runWslShell(root = REPO_ROOT, { evidenceDir = null } = {})
       code: 'WSL_TMP_NOT_LINUX_FS',
       fsType,
       mountPoint,
-      note: 'Refusing to run symlink shell tests on /mnt/* or non-Linux filesystem.'
+      note: 'Refusing to run symlink shell tests on /mnt/* or non-Linux filesystem.',
     };
   }
 
-  const { files, omittedDeleted } = await collectAllowlistEntries(root, WSL_SHELL_ALLOWLIST);
+  const { files, omittedDeleted } = await collectAllowlistEntries(
+    root,
+    WSL_SHELL_ALLOWLIST,
+  );
   if (files.length === 0) {
     return {
       ok: false,
       code: 'EMPTY_ALLOWLIST',
-      detail: 'No readable working-tree files found in allowlist.'
+      detail: 'No readable working-tree files found in allowlist.',
     };
   }
   const { tar, manifestSha256 } = buildUstarBuffer(files);
@@ -852,7 +1198,7 @@ export async function runWslShell(root = REPO_ROOT, { evidenceDir = null } = {})
     '  printf "WSL_SHELL_PASS=1\\n"',
     'else',
     '  exit 1',
-    'fi'
+    'fi',
   ].join('\n');
 
   const started = Date.now();
@@ -860,7 +1206,7 @@ export async function runWslShell(root = REPO_ROOT, { evidenceDir = null } = {})
     input: tar,
     maxBuffer: 16 * 1024 * 1024,
     windowsHide: true,
-    timeout: 120000
+    timeout: 120000,
   });
   const stdout = execRes.stdout ? execRes.stdout.toString('utf8') : '';
   const stderr = execRes.stderr ? execRes.stderr.toString('utf8') : '';
@@ -869,11 +1215,20 @@ export async function runWslShell(root = REPO_ROOT, { evidenceDir = null } = {})
   const wslWorkDir = workDirMatch ? workDirMatch[1].trim() : null;
   let wslCleaned = null;
   if (wslWorkDir) {
-    const checkGone = runCmd('wsl', ['-e', 'sh', '-c', `test ! -e "$1"`, '--', wslWorkDir], { timeout: 15000 });
+    const checkGone = runCmd(
+      'wsl',
+      ['-e', 'sh', '-c', `test ! -e "$1"`, '--', wslWorkDir],
+      { timeout: 15000 },
+    );
     wslCleaned = checkGone.status === 0;
   }
 
-  const outcome = evaluateWslShellOutcome({ exitCode, stdout, wslWorkDir, wslCleaned });
+  const outcome = evaluateWslShellOutcome({
+    exitCode,
+    stdout,
+    wslWorkDir,
+    wslCleaned,
+  });
   const result = {
     ...outcome,
     source: 'working-tree-allowlist',
@@ -884,17 +1239,28 @@ export async function runWslShell(root = REPO_ROOT, { evidenceDir = null } = {})
     omittedDeleted,
     manifestSha256Prefix: manifestSha256.slice(0, 12),
     exitCode,
-    durationMs: Date.now() - started
+    durationMs: Date.now() - started,
   };
 
   if (evidenceDir) {
     await mkdir(evidenceDir, { recursive: true });
     const redactedOut = redact(
       `=== STDOUT ===\n${stdout}\n=== STDERR ===\n${stderr}\n`,
-      [[REPO_ROOT, '<repo>'], [wslWorkDir ?? '', '<wsl-sandbox>']]
+      [
+        [REPO_ROOT, '<repo>'],
+        [wslWorkDir ?? '', '<wsl-sandbox>'],
+      ],
     );
-    await writeFile(path.join(evidenceDir, 'wsl-shell.log'), redactedOut, 'utf8');
-    await writeFile(path.join(evidenceDir, 'wsl-shell.json'), `${JSON.stringify(result, null, 2)}\n`, 'utf8');
+    await writeFile(
+      path.join(evidenceDir, 'wsl-shell.log'),
+      redactedOut,
+      'utf8',
+    );
+    await writeFile(
+      path.join(evidenceDir, 'wsl-shell.json'),
+      `${JSON.stringify(result, null, 2)}\n`,
+      'utf8',
+    );
   }
 
   return result;
@@ -915,8 +1281,15 @@ export function verificationPlan(flags = {}) {
     formalDrift: '04h-neg-formal-sha256-drift',
     cycleContract: '04i-neg-cycle-guard-contract',
     shellOutcome: '04j-neg-wsl-evaluator-guards',
-    cycleGuard: flags['cycle-guard-fixture'] ? '05-cycle-guard-fixture' : '05-cycle-guard-extension',
-    ...(flags['with-wsl'] ? { shell: '06-wsl-shell-tests', shellProof: '06b-wsl-working-tree-fault-proof' } : {})
+    cycleGuard: flags['cycle-guard-fixture']
+      ? '05-cycle-guard-fixture'
+      : '05-cycle-guard-extension',
+    ...(flags['with-wsl']
+      ? {
+          shell: '06-wsl-shell-tests',
+          shellProof: '06b-wsl-working-tree-fault-proof',
+        }
+      : {}),
   };
 }
 
@@ -928,10 +1301,14 @@ async function runSuite(flags) {
   let evidenceDir = null;
   let evidenceCreatedByUs = false;
   if (flags['evidence-dir']) {
-    await resolveSafeNewEvidenceDir(flags['evidence-dir'], { repoRoot: REPO_ROOT });
+    await resolveSafeNewEvidenceDir(flags['evidence-dir'], {
+      repoRoot: REPO_ROOT,
+    });
   }
   if (flags['cycle-guard-fixture']) {
-    await resolveSafeExternalInputFile(flags['cycle-guard-fixture'], { repoRoot: REPO_ROOT });
+    await resolveSafeExternalInputFile(flags['cycle-guard-fixture'], {
+      repoRoot: REPO_ROOT,
+    });
   }
 
   let sandbox = null;
@@ -941,43 +1318,83 @@ async function runSuite(flags) {
   try {
     sandbox = await mkdtemp(path.join(os.tmpdir(), 'rc-verify-sandbox-'));
     if (flags['evidence-dir']) {
-      evidenceDir = await createExclusiveEvidenceDir(flags['evidence-dir'], { repoRoot: REPO_ROOT, sandbox });
+      evidenceDir = await createExclusiveEvidenceDir(flags['evidence-dir'], {
+        repoRoot: REPO_ROOT,
+        sandbox,
+      });
     } else {
-      evidenceDir = await mkdtemp(path.join(os.tmpdir(), 'rc-verify-evidence-'));
+      evidenceDir = await mkdtemp(
+        path.join(os.tmpdir(), 'rc-verify-evidence-'),
+      );
       evidenceCreatedByUs = true;
     }
 
     const replacements = [
       [REPO_ROOT, '<repo>'],
       [sandbox, '<sandbox>'],
-      [evidenceDir, '<evidence>']
+      [evidenceDir, '<evidence>'],
     ];
     const { env, dirs } = buildIsolatedEnv(sandbox);
     for (const dir of dirs) await mkdir(dir, { recursive: true });
 
     const recordStep = async (name, status, detail, logText = '') => {
-      if (!name || name !== expected[steps.length]) throw new Error('Unexpected verification step: ' + name);
-      const safeDetail = JSON.parse(redact(JSON.stringify(detail), replacements));
+      if (!name || name !== expected[steps.length])
+        throw new Error('Unexpected verification step: ' + name);
+      const safeDetail = JSON.parse(
+        redact(JSON.stringify(detail), replacements),
+      );
       steps.push({ name, status, detail: safeDetail });
       if (logText) {
-        await writeFile(path.join(evidenceDir, `${name}.log`), `${redact(logText, replacements)}\n`, 'utf8');
+        await writeFile(
+          path.join(evidenceDir, `${name}.log`),
+          `${redact(logText, replacements)}\n`,
+          'utf8',
+        );
       }
     };
 
-    const ledgerScript = path.join(REPO_ROOT, 'skills', 'recruit-board', 'scripts', 'ledger.mjs');
-    const workspaceScript = path.join(REPO_ROOT, 'skills', 'recruit-board', 'scripts', 'workspace.mjs');
-    const roleContextScript = path.join(REPO_ROOT, 'skills', 'recruit-board', 'scripts', 'role-context.mjs');
-    const runNode = (args) => runCmd(process.execPath, args, { cwd: REPO_ROOT, env });
+    const ledgerScript = path.join(
+      REPO_ROOT,
+      'skills',
+      'recruit-board',
+      'scripts',
+      'ledger.mjs',
+    );
+    const workspaceScript = path.join(
+      REPO_ROOT,
+      'skills',
+      'recruit-board',
+      'scripts',
+      'workspace.mjs',
+    );
+    const roleContextScript = path.join(
+      REPO_ROOT,
+      'skills',
+      'recruit-board',
+      'scripts',
+      'role-context.mjs',
+    );
+    const runNode = (args) =>
+      runCmd(process.execPath, args, { cwd: REPO_ROOT, env });
     const doctor = await runDoctor(REPO_ROOT);
     summaryMeta = { repoHead: doctor.repoHead, branch: doctor.branch };
-    await recordStep(plan.doctor, doctor.ok ? 'pass' : 'fail', doctor, JSON.stringify(doctor, null, 2));
+    await recordStep(
+      plan.doctor,
+      doctor.ok ? 'pass' : 'fail',
+      doctor,
+      JSON.stringify(doctor, null, 2),
+    );
 
     const parity = await checkHostParity(REPO_ROOT);
     await recordStep(
       plan.hostParity,
       parity.ok ? 'pass' : 'fail',
-      { skillsChecked: parity.skillsChecked, hostRoots: parity.hostRoots, issues: parity.issues },
-      JSON.stringify(parity, null, 2)
+      {
+        skillsChecked: parity.skillsChecked,
+        hostRoots: parity.hostRoots,
+        issues: parity.issues,
+      },
+      JSON.stringify(parity, null, 2),
     );
 
     const ws = path.join(sandbox, 'ws-ledger');
@@ -986,14 +1403,26 @@ async function runSuite(flags) {
 
     const statusesRes = runNode([ledgerScript, 'statuses', '--workspace', ws]);
     const statusesJson = parseJsonSafe(statusesRes.stdout);
-    const statusesOk = statusesRes.status === 0
-      && Array.isArray(statusesJson?.statuses)
-      && statusesJson.statuses.length === CANONICAL_LEDGER_STATUSES.length
-      && statusesJson.statuses.every(s => s.stage !== 'unclassified');
+    const statusesOk =
+      statusesRes.status === 0 &&
+      Array.isArray(statusesJson?.statuses) &&
+      statusesJson.statuses.length === CANONICAL_LEDGER_STATUSES.length &&
+      statusesJson.statuses.every((s) => s.stage !== 'unclassified');
 
     const dryRunRes = runNode([
-      ledgerScript, 'upsert', '--workspace', ws, '--role-id', 'ENG-BE',
-      '--name', '合成预演丙', '--status', '初筛通过', '--bg', '3年合成', '--dry-run'
+      ledgerScript,
+      'upsert',
+      '--workspace',
+      ws,
+      '--role-id',
+      'ENG-BE',
+      '--name',
+      '合成预演丙',
+      '--status',
+      '初筛通过',
+      '--bg',
+      '3年合成',
+      '--dry-run',
     ]);
     const dryRunJson = parseJsonSafe(dryRunRes.stdout);
     const csvAfterDryRun = await readFile(csvPath, 'utf8');
@@ -1004,213 +1433,567 @@ async function runSuite(flags) {
     } catch {
       runtimeExistsAfterDryRun = false;
     }
-    const dryRunOk = dryRunRes.status === 0
-      && dryRunJson?.dryRun === true
-      && csvAfterDryRun === initialCsv
-      && !runtimeExistsAfterDryRun;
+    const dryRunOk =
+      dryRunRes.status === 0 &&
+      dryRunJson?.dryRun === true &&
+      csvAfterDryRun === initialCsv &&
+      !runtimeExistsAfterDryRun;
 
     const insertRes = runNode([
-      ledgerScript, 'upsert', '--workspace', ws, '--role-id', 'ENG-BE',
-      '--name', '合成丙', '--status', '初筛通过', '--bg', '6年合成后端',
-      '--rating', '⭐⭐⭐', '--round', '20261201synth', '--note', '离线验证新增'
+      ledgerScript,
+      'upsert',
+      '--workspace',
+      ws,
+      '--role-id',
+      'ENG-BE',
+      '--name',
+      '合成丙',
+      '--status',
+      '初筛通过',
+      '--bg',
+      '6年合成后端',
+      '--rating',
+      '⭐⭐⭐',
+      '--round',
+      '20261201synth',
+      '--note',
+      '离线验证新增',
     ]);
     const insertJson = parseJsonSafe(insertRes.stdout);
     const savedBytes = await readFile(csvPath);
-    const hasBom = savedBytes[0] === 0xef && savedBytes[1] === 0xbb && savedBytes[2] === 0xbf;
+    const hasBom =
+      savedBytes[0] === 0xef &&
+      savedBytes[1] === 0xbb &&
+      savedBytes[2] === 0xbf;
     const savedText = savedBytes.toString('utf8');
     const hasCrlf = savedText.includes('\r\n');
     const parsedAfterInsert = parseCSV(savedText);
-    const insertOk = insertRes.status === 0
-      && insertJson?.action === 'insert'
-      && insertJson?.canonicalRole === '合成后端岗'
-      && Boolean(insertJson?.backup)
-      && hasBom && hasCrlf
-      && parsedAfterInsert.length === 3;
+    const insertOk =
+      insertRes.status === 0 &&
+      insertJson?.action === 'insert' &&
+      insertJson?.canonicalRole === '合成后端岗' &&
+      Boolean(insertJson?.backup) &&
+      hasBom &&
+      hasCrlf &&
+      parsedAfterInsert.length === 3;
 
-    const lookupRes = runNode([ledgerScript, 'lookup', '--workspace', ws, '--name', '合成甲', '--role-id', 'ENG-BE']);
+    const lookupRes = runNode([
+      ledgerScript,
+      'lookup',
+      '--workspace',
+      ws,
+      '--name',
+      '合成甲',
+      '--role-id',
+      'ENG-BE',
+    ]);
     const lookupJson = parseJsonSafe(lookupRes.stdout);
-    const lookupOk = lookupRes.status === 0 && lookupJson?.count === 1 && lookupJson.matches[0]?.rawRole === '旧合成后端';
+    const lookupOk =
+      lookupRes.status === 0 &&
+      lookupJson?.count === 1 &&
+      lookupJson.matches[0]?.rawRole === '旧合成后端';
 
     const aliasUpdateRes = runNode([
-      ledgerScript, 'upsert', '--workspace', ws, '--role-id', 'ENG-BE',
-      '--name', '合成甲', '--status', '已约谈', '--note', '跨别名追记'
+      ledgerScript,
+      'upsert',
+      '--workspace',
+      ws,
+      '--role-id',
+      'ENG-BE',
+      '--name',
+      '合成甲',
+      '--status',
+      '已约谈',
+      '--note',
+      '跨别名追记',
     ]);
     const aliasUpdateJson = parseJsonSafe(aliasUpdateRes.stdout);
-    const aliasUpdateOk = aliasUpdateRes.status === 0
-      && aliasUpdateJson?.action === 'update'
-      && aliasUpdateJson?.rawRole === '旧合成后端'
-      && aliasUpdateJson?.row?.note === '初始记录；跨别名追记';
+    const aliasUpdateOk =
+      aliasUpdateRes.status === 0 &&
+      aliasUpdateJson?.action === 'update' &&
+      aliasUpdateJson?.rawRole === '旧合成后端' &&
+      aliasUpdateJson?.row?.note === '初始记录；跨别名追记';
 
-    const roleCtxRes = runNode([roleContextScript, '--workspace', ws, '--role', 'ENG-BE', '--format', 'json']);
+    const roleCtxRes = runNode([
+      roleContextScript,
+      '--workspace',
+      ws,
+      '--role',
+      'ENG-BE',
+      '--format',
+      'json',
+    ]);
     const roleCtxJson = parseJsonSafe(roleCtxRes.stdout);
-    const roleCtxOk = roleCtxRes.status === 0 && roleCtxJson?.role?.roleId === 'ENG-BE';
+    const roleCtxOk =
+      roleCtxRes.status === 0 && roleCtxJson?.role?.roleId === 'ENG-BE';
 
-    const positiveOk = statusesOk && dryRunOk && insertOk && lookupOk && aliasUpdateOk && roleCtxOk;
+    const positiveOk =
+      statusesOk &&
+      dryRunOk &&
+      insertOk &&
+      lookupOk &&
+      aliasUpdateOk &&
+      roleCtxOk;
     await recordStep(
       plan.ledger,
       positiveOk ? 'pass' : 'fail',
-      { statusesOk, dryRunOk, runtimeExistsAfterDryRun, insertOk, hasBom, hasCrlf, lookupOk, aliasUpdateOk, roleCtxOk },
-      JSON.stringify({ statusesExit: statusesRes.status, dryRunExit: dryRunRes.status, insertExit: insertRes.status, lookupExit: lookupRes.status, aliasUpdateExit: aliasUpdateRes.status, roleCtxExit: roleCtxRes.status }, null, 2)
+      {
+        statusesOk,
+        dryRunOk,
+        runtimeExistsAfterDryRun,
+        insertOk,
+        hasBom,
+        hasCrlf,
+        lookupOk,
+        aliasUpdateOk,
+        roleCtxOk,
+      },
+      JSON.stringify(
+        {
+          statusesExit: statusesRes.status,
+          dryRunExit: dryRunRes.status,
+          insertExit: insertRes.status,
+          lookupExit: lookupRes.status,
+          aliasUpdateExit: aliasUpdateRes.status,
+          roleCtxExit: roleCtxRes.status,
+        },
+        null,
+        2,
+      ),
     );
 
     const beforeInvalid = await readFile(csvPath, 'utf8');
-    const badStatusRes = runNode([ledgerScript, 'upsert', '--workspace', ws, '--role-id', 'ENG-BE', '--name', '合成丙', '--status', '已排除-学历不符']);
+    const badStatusRes = runNode([
+      ledgerScript,
+      'upsert',
+      '--workspace',
+      ws,
+      '--role-id',
+      'ENG-BE',
+      '--name',
+      '合成丙',
+      '--status',
+      '已排除-学历不符',
+    ]);
     const badStatusErr = parseJsonSafe(badStatusRes.stderr);
     const afterInvalid = await readFile(csvPath, 'utf8');
-    const negInvalidOk = badStatusRes.status === 1 && badStatusErr?.error?.code === 'LEDGER_STATUS_INVALID' && beforeInvalid === afterInvalid;
-    await recordStep(plan.invalidStatus, negInvalidOk ? 'pass' : 'fail', {
-      exitCode: badStatusRes.status,
-      errorCode: badStatusErr?.error?.code ?? null,
-      csvUnchanged: beforeInvalid === afterInvalid
-    }, badStatusRes.stderr);
+    const negInvalidOk =
+      badStatusRes.status === 1 &&
+      badStatusErr?.error?.code === 'LEDGER_STATUS_INVALID' &&
+      beforeInvalid === afterInvalid;
+    await recordStep(
+      plan.invalidStatus,
+      negInvalidOk ? 'pass' : 'fail',
+      {
+        exitCode: badStatusRes.status,
+        errorCode: badStatusErr?.error?.code ?? null,
+        csvUnchanged: beforeInvalid === afterInvalid,
+      },
+      badStatusRes.stderr,
+    );
 
-    const termBlockRes = runNode([ledgerScript, 'upsert', '--workspace', ws, '--role-id', 'ENG-BE', '--name', '合成乙', '--status', '已回复']);
+    const termBlockRes = runNode([
+      ledgerScript,
+      'upsert',
+      '--workspace',
+      ws,
+      '--role-id',
+      'ENG-BE',
+      '--name',
+      '合成乙',
+      '--status',
+      '已回复',
+    ]);
     const termBlockErr = parseJsonSafe(termBlockRes.stderr);
-    const termForceRes = runNode([ledgerScript, 'upsert', '--workspace', ws, '--role-id', 'ENG-BE', '--name', '合成乙', '--status', '已回复', '--force-update', '--note', '合成恢复测试']);
-    const negTerminalOk = termBlockRes.status === 3 && termBlockErr?.error?.code === 'LEDGER_TERMINAL_BLOCKED' && termForceRes.status === 0;
-    await recordStep(plan.terminal, negTerminalOk ? 'pass' : 'fail', {
-      blockedExitCode: termBlockRes.status,
-      blockedErrorCode: termBlockErr?.error?.code ?? null,
-      forceRecoveryExitCode: termForceRes.status
-    }, `BLOCKED(${termBlockRes.status}): ${termBlockRes.stderr}\nFORCE(${termForceRes.status}): ${termForceRes.stdout}`);
+    const termForceRes = runNode([
+      ledgerScript,
+      'upsert',
+      '--workspace',
+      ws,
+      '--role-id',
+      'ENG-BE',
+      '--name',
+      '合成乙',
+      '--status',
+      '已回复',
+      '--force-update',
+      '--note',
+      '合成恢复测试',
+    ]);
+    const negTerminalOk =
+      termBlockRes.status === 3 &&
+      termBlockErr?.error?.code === 'LEDGER_TERMINAL_BLOCKED' &&
+      termForceRes.status === 0;
+    await recordStep(
+      plan.terminal,
+      negTerminalOk ? 'pass' : 'fail',
+      {
+        blockedExitCode: termBlockRes.status,
+        blockedErrorCode: termBlockErr?.error?.code ?? null,
+        forceRecoveryExitCode: termForceRes.status,
+      },
+      `BLOCKED(${termBlockRes.status}): ${termBlockRes.stderr}\nFORCE(${termForceRes.status}): ${termForceRes.stdout}`,
+    );
 
     const dupCsvBackup = await readFile(csvPath, 'utf8');
     const dupRows = parseCSV(dupCsvBackup);
-    dupRows.push(['99', '合成重复', '合成后端岗', '3年', 'B', '待初筛', '20261201synth', '', 'dup1']);
-    dupRows.push(['100', '合成重复', '合成后端岗', '3年', 'B', '待初筛', '20261201synth', '', 'dup2']);
-    await writeFile(csvPath, serializeCSV(LEDGER_COLUMNS, dupRows, { bom: true, eol: '\r\n' }), 'utf8');
-    const dupRes = runNode([ledgerScript, 'upsert', '--workspace', ws, '--role-id', 'ENG-BE', '--name', '合成重复', '--status', '初筛通过']);
+    dupRows.push([
+      '99',
+      '合成重复',
+      '合成后端岗',
+      '3年',
+      'B',
+      '待初筛',
+      '20261201synth',
+      '',
+      'dup1',
+    ]);
+    dupRows.push([
+      '100',
+      '合成重复',
+      '合成后端岗',
+      '3年',
+      'B',
+      '待初筛',
+      '20261201synth',
+      '',
+      'dup2',
+    ]);
+    await writeFile(
+      csvPath,
+      serializeCSV(LEDGER_COLUMNS, dupRows, { bom: true, eol: '\r\n' }),
+      'utf8',
+    );
+    const dupRes = runNode([
+      ledgerScript,
+      'upsert',
+      '--workspace',
+      ws,
+      '--role-id',
+      'ENG-BE',
+      '--name',
+      '合成重复',
+      '--status',
+      '初筛通过',
+    ]);
     const dupErr = parseJsonSafe(dupRes.stderr);
     await writeFile(csvPath, dupCsvBackup, 'utf8');
-    const dupRecoverRes = runNode([ledgerScript, 'upsert', '--workspace', ws, '--role-id', 'ENG-BE', '--name', '合成重复', '--status', '初筛通过', '--bg', '3年合成']);
-    const negDupOk = dupRes.status === 2 && dupErr?.error?.code === 'LEDGER_DUPLICATE_EXISTS' && dupRecoverRes.status === 0;
-    await recordStep(plan.duplicates, negDupOk ? 'pass' : 'fail', {
-      conflictExitCode: dupRes.status,
-      conflictErrorCode: dupErr?.error?.code ?? null,
-      recoveryExitCode: dupRecoverRes.status
-    }, `DUP(${dupRes.status}): ${dupRes.stderr}\nRECOVER(${dupRecoverRes.status}): ${dupRecoverRes.stdout}`);
+    const dupRecoverRes = runNode([
+      ledgerScript,
+      'upsert',
+      '--workspace',
+      ws,
+      '--role-id',
+      'ENG-BE',
+      '--name',
+      '合成重复',
+      '--status',
+      '初筛通过',
+      '--bg',
+      '3年合成',
+    ]);
+    const negDupOk =
+      dupRes.status === 2 &&
+      dupErr?.error?.code === 'LEDGER_DUPLICATE_EXISTS' &&
+      dupRecoverRes.status === 0;
+    await recordStep(
+      plan.duplicates,
+      negDupOk ? 'pass' : 'fail',
+      {
+        conflictExitCode: dupRes.status,
+        conflictErrorCode: dupErr?.error?.code ?? null,
+        recoveryExitCode: dupRecoverRes.status,
+      },
+      `DUP(${dupRes.status}): ${dupRes.stderr}\nRECOVER(${dupRecoverRes.status}): ${dupRecoverRes.stdout}`,
+    );
 
     const csvBeforeLock = await readFile(csvPath, 'utf8');
-    const lockRes = await withWorkspaceLock(ws, WORKSPACE_LOCK_FILES.ledger, async () => {
-      const contended = runNode([ledgerScript, 'upsert', '--workspace', ws, '--role-id', 'ENG-BE', '--name', '合成丙', '--status', '已打招呼', '--note', '并发锁测试']);
-      return contended;
-    });
+    const lockRes = await withWorkspaceLock(
+      ws,
+      WORKSPACE_LOCK_FILES.ledger,
+      async () => {
+        const contended = runNode([
+          ledgerScript,
+          'upsert',
+          '--workspace',
+          ws,
+          '--role-id',
+          'ENG-BE',
+          '--name',
+          '合成丙',
+          '--status',
+          '已打招呼',
+          '--note',
+          '并发锁测试',
+        ]);
+        return contended;
+      },
+    );
     const lockErr = parseJsonSafe(lockRes.stderr);
     const csvDuringLock = await readFile(csvPath, 'utf8');
-    const unlockedRes = runNode([ledgerScript, 'upsert', '--workspace', ws, '--role-id', 'ENG-BE', '--name', '合成丙', '--status', '已打招呼', '--note', '解锁恢复']);
-    const negLockOk = lockRes.status === 1
-      && lockErr?.error?.code === 'LEDGER_LOCKED'
-      && csvBeforeLock === csvDuringLock
-      && unlockedRes.status === 0;
-    await recordStep(plan.lock, negLockOk ? 'pass' : 'fail', {
-      mechanism: 'withWorkspaceLock+child-process-contention',
-      lockedExitCode: lockRes.status,
-      lockedErrorCode: lockErr?.error?.code ?? null,
-      csvUnchangedWhileLocked: csvBeforeLock === csvDuringLock,
-      recoveryExitCode: unlockedRes.status
-    }, `LOCKED(${lockRes.status}): ${lockRes.stderr}\nRECOVER(${unlockedRes.status}): ${unlockedRes.stdout}`);
+    const unlockedRes = runNode([
+      ledgerScript,
+      'upsert',
+      '--workspace',
+      ws,
+      '--role-id',
+      'ENG-BE',
+      '--name',
+      '合成丙',
+      '--status',
+      '已打招呼',
+      '--note',
+      '解锁恢复',
+    ]);
+    const negLockOk =
+      lockRes.status === 1 &&
+      lockErr?.error?.code === 'LEDGER_LOCKED' &&
+      csvBeforeLock === csvDuringLock &&
+      unlockedRes.status === 0;
+    await recordStep(
+      plan.lock,
+      negLockOk ? 'pass' : 'fail',
+      {
+        mechanism: 'withWorkspaceLock+child-process-contention',
+        lockedExitCode: lockRes.status,
+        lockedErrorCode: lockErr?.error?.code ?? null,
+        csvUnchangedWhileLocked: csvBeforeLock === csvDuringLock,
+        recoveryExitCode: unlockedRes.status,
+      },
+      `LOCKED(${lockRes.status}): ${lockRes.stderr}\nRECOVER(${unlockedRes.status}): ${unlockedRes.stdout}`,
+    );
 
-    await writeFile(path.join(ws, 'CONTEXT.md'), makeSyntheticContext({ extraLines: 40 }), 'utf8');
-    await writeFile(path.join(ws, '01-jd', '_internal', 'eng-be.md'), makeSyntheticInternal({ extraLines: 40 }), 'utf8');
-    const overBudgetRes = runNode([workspaceScript, 'validate', '--workspace', ws, '--max-context-kb', '1', '--max-internal-kb', '1', '--max-context-lines', '10']);
+    await writeFile(
+      path.join(ws, 'CONTEXT.md'),
+      makeSyntheticContext({ extraLines: 40 }),
+      'utf8',
+    );
+    await writeFile(
+      path.join(ws, '01-jd', '_internal', 'eng-be.md'),
+      makeSyntheticInternal({ extraLines: 40 }),
+      'utf8',
+    );
+    const overBudgetRes = runNode([
+      workspaceScript,
+      'validate',
+      '--workspace',
+      ws,
+      '--max-context-kb',
+      '1',
+      '--max-internal-kb',
+      '1',
+      '--max-context-lines',
+      '10',
+    ]);
     const overBudgetJson = parseJsonSafe(overBudgetRes.stdout);
-    const warnCodes = new Set((overBudgetJson?.warnings ?? []).map(w => w.code));
-    await writeFile(path.join(ws, 'CONTEXT.md'), makeSyntheticContext(), 'utf8');
-    await writeFile(path.join(ws, '01-jd', '_internal', 'eng-be.md'), makeSyntheticInternal(), 'utf8');
-    const okBudgetRes = runNode([workspaceScript, 'validate', '--workspace', ws, '--max-context-kb', '16', '--max-internal-kb', '20', '--max-context-lines', '260']);
+    const warnCodes = new Set(
+      (overBudgetJson?.warnings ?? []).map((w) => w.code),
+    );
+    await writeFile(
+      path.join(ws, 'CONTEXT.md'),
+      makeSyntheticContext(),
+      'utf8',
+    );
+    await writeFile(
+      path.join(ws, '01-jd', '_internal', 'eng-be.md'),
+      makeSyntheticInternal(),
+      'utf8',
+    );
+    const okBudgetRes = runNode([
+      workspaceScript,
+      'validate',
+      '--workspace',
+      ws,
+      '--max-context-kb',
+      '16',
+      '--max-internal-kb',
+      '20',
+      '--max-context-lines',
+      '260',
+    ]);
     const okBudgetJson = parseJsonSafe(okBudgetRes.stdout);
-    const okBudgetWarnCodes = (okBudgetJson?.warnings ?? []).map(w => w.code).filter(c => /OVERSIZED|LINE_BUDGET/.test(c));
-    const negBudgetOk = overBudgetRes.status === 0
-      && warnCodes.has('CONTEXT_OVERSIZED')
-      && warnCodes.has('CONTEXT_LINE_BUDGET')
-      && warnCodes.has('INTERNAL_OVERSIZED')
-      && okBudgetRes.status === 0
-      && okBudgetWarnCodes.length === 0;
-    await recordStep(plan.budgets, negBudgetOk ? 'pass' : 'fail', {
-      triggeredWarnings: [...warnCodes].sort(),
-      recoveryBudgetWarnings: okBudgetWarnCodes
-    }, overBudgetRes.stdout);
+    const okBudgetWarnCodes = (okBudgetJson?.warnings ?? [])
+      .map((w) => w.code)
+      .filter((c) => /OVERSIZED|LINE_BUDGET/.test(c));
+    const negBudgetOk =
+      overBudgetRes.status === 0 &&
+      warnCodes.has('CONTEXT_OVERSIZED') &&
+      warnCodes.has('CONTEXT_LINE_BUDGET') &&
+      warnCodes.has('INTERNAL_OVERSIZED') &&
+      okBudgetRes.status === 0 &&
+      okBudgetWarnCodes.length === 0;
+    await recordStep(
+      plan.budgets,
+      negBudgetOk ? 'pass' : 'fail',
+      {
+        triggeredWarnings: [...warnCodes].sort(),
+        recoveryBudgetWarnings: okBudgetWarnCodes,
+      },
+      overBudgetRes.stdout,
+    );
 
-    await writeFile(path.join(ws, 'CONTEXT.md'), makeSyntheticContext({ jdPath: '01-jd/missing-jd.md' }), 'utf8');
-    const danglingRes = runNode([workspaceScript, 'validate', '--workspace', ws]);
+    await writeFile(
+      path.join(ws, 'CONTEXT.md'),
+      makeSyntheticContext({ jdPath: '01-jd/missing-jd.md' }),
+      'utf8',
+    );
+    const danglingRes = runNode([
+      workspaceScript,
+      'validate',
+      '--workspace',
+      ws,
+    ]);
     const danglingJson = parseJsonSafe(danglingRes.stdout);
-    const danglingCodes = (danglingJson?.errors ?? []).map(e => e.code);
-    await writeFile(path.join(ws, 'CONTEXT.md'), makeSyntheticContext(), 'utf8');
-    const cleanValidateRes = runNode([workspaceScript, 'validate', '--workspace', ws]);
+    const danglingCodes = (danglingJson?.errors ?? []).map((e) => e.code);
+    await writeFile(
+      path.join(ws, 'CONTEXT.md'),
+      makeSyntheticContext(),
+      'utf8',
+    );
+    const cleanValidateRes = runNode([
+      workspaceScript,
+      'validate',
+      '--workspace',
+      ws,
+    ]);
     const cleanValidateJson = parseJsonSafe(cleanValidateRes.stdout);
-    const negDanglingOk = danglingRes.status === 1
-      && danglingCodes.includes('DANGLING_POINTER')
-      && cleanValidateRes.status === 0
-      && cleanValidateJson?.ok === true;
-    await recordStep(plan.pointer, negDanglingOk ? 'pass' : 'fail', {
-      failureExitCode: danglingRes.status,
-      errorCodes: danglingCodes,
-      recoveryExitCode: cleanValidateRes.status
-    }, danglingRes.stdout);
+    const negDanglingOk =
+      danglingRes.status === 1 &&
+      danglingCodes.includes('DANGLING_POINTER') &&
+      cleanValidateRes.status === 0 &&
+      cleanValidateJson?.ok === true;
+    await recordStep(
+      plan.pointer,
+      negDanglingOk ? 'pass' : 'fail',
+      {
+        failureExitCode: danglingRes.status,
+        errorCodes: danglingCodes,
+        recoveryExitCode: cleanValidateRes.status,
+      },
+      danglingRes.stdout,
+    );
 
     const parityCopy = path.join(sandbox, 'parity-copy');
-    await mkdir(path.join(parityCopy, 'skills', 'ask-viy'), { recursive: true });
+    await mkdir(path.join(parityCopy, 'skills', 'ask-viy'), {
+      recursive: true,
+    });
     await mkdir(path.join(parityCopy, 'commands'), { recursive: true });
-    await writeFile(path.join(parityCopy, 'skills', 'ask-viy', 'SKILL.md'), '# synthetic\n', 'utf8');
-    await writeFile(path.join(parityCopy, 'commands', 'ask-viy.md'), "读取 `${CLAUDE_PLUGIN_ROOT}/skills/ask-viy/SKILL.md`\n", 'utf8');
+    await writeFile(
+      path.join(parityCopy, 'skills', 'ask-viy', 'SKILL.md'),
+      '# synthetic\n',
+      'utf8',
+    );
+    await writeFile(
+      path.join(parityCopy, 'commands', 'ask-viy.md'),
+      '读取 `${CLAUDE_PLUGIN_ROOT}/skills/ask-viy/SKILL.md`\n',
+      'utf8',
+    );
     for (const hostRoot of HOST_ROOTS) {
       await mkdir(path.join(parityCopy, hostRoot), { recursive: true });
-      await writeFile(path.join(parityCopy, hostRoot, 'ask-viy'), '../../skills/ask-viy', 'utf8');
+      await writeFile(
+        path.join(parityCopy, hostRoot, 'ask-viy'),
+        '../../skills/ask-viy',
+        'utf8',
+      );
     }
-    await writeFile(path.join(parityCopy, '.agents', 'skills', 'ask-viy'), '../../skills/DRIFTED', 'utf8');
+    await writeFile(
+      path.join(parityCopy, '.agents', 'skills', 'ask-viy'),
+      '../../skills/DRIFTED',
+      'utf8',
+    );
     const driftBad = await checkHostParity(parityCopy);
-    await writeFile(path.join(parityCopy, '.agents', 'skills', 'ask-viy'), '../../skills/ask-viy', 'utf8');
+    await writeFile(
+      path.join(parityCopy, '.agents', 'skills', 'ask-viy'),
+      '../../skills/ask-viy',
+      'utf8',
+    );
     const driftGood = await checkHostParity(parityCopy);
-    const negParityOk = !driftBad.ok
-      && driftBad.issues.some(i => i.code === 'HOST_RELFILE_DRIFT')
-      && driftBad.issues.some(i => i.code === 'HOST_SET_DRIFT')
-      && driftGood.ok;
-    await recordStep(plan.hostDrift, negParityOk ? 'pass' : 'fail', {
-      detectedIssueCodes: driftBad.issues.map(i => i.code),
-      recoveryOk: driftGood.ok
-    }, JSON.stringify({ driftBad, driftGood }, null, 2));
+    const negParityOk =
+      !driftBad.ok &&
+      driftBad.issues.some((i) => i.code === 'HOST_RELFILE_DRIFT') &&
+      driftBad.issues.some((i) => i.code === 'HOST_SET_DRIFT') &&
+      driftGood.ok;
+    await recordStep(
+      plan.hostDrift,
+      negParityOk ? 'pass' : 'fail',
+      {
+        detectedIssueCodes: driftBad.issues.map((i) => i.code),
+        recoveryOk: driftGood.ok,
+      },
+      JSON.stringify({ driftBad, driftGood }, null, 2),
+    );
 
     const guardrailCopy = path.join(sandbox, 'guardrail-copy');
     const trackedRel = 'skills/recruit-board/synthetic.mjs';
     const trackedFile = path.join(guardrailCopy, trackedRel);
     const originalContent = 'export const ok = true;\n';
     await mkdir(path.dirname(trackedFile), { recursive: true });
-    await mkdir(path.join(guardrailCopy, 'verification', 'formal'), { recursive: true });
+    await mkdir(path.join(guardrailCopy, 'verification', 'formal'), {
+      recursive: true,
+    });
     await writeFile(trackedFile, originalContent, 'utf8');
     await writeFile(
       path.join(guardrailCopy, 'verification', 'formal', 'coverage.json'),
-      JSON.stringify({
-        subsystems: {
-          synthetic: {
-            sources: [{ path: trackedRel, sha256: sha256(originalContent) }]
-          }
-        }
-      }, null, 2),
-      'utf8'
+      JSON.stringify(
+        {
+          subsystems: {
+            synthetic: {
+              sources: [{ path: trackedRel, sha256: sha256(originalContent) }],
+            },
+          },
+        },
+        null,
+        2,
+      ),
+      'utf8',
     );
     await writeFile(trackedFile, 'export const ok = false;\n', 'utf8');
     const driftGuard = checkRepoGuardrails(guardrailCopy);
     await writeFile(trackedFile, originalContent, 'utf8');
     const cleanGuard = checkRepoGuardrails(guardrailCopy);
-    const negFormalDriftOk = !driftGuard.ok
-      && driftGuard.violations.some(v => v.rule === 'formal-coverage-sha256-sync')
-      && cleanGuard.ok;
-    await recordStep(plan.formalDrift, negFormalDriftOk ? 'pass' : 'fail', {
-      detectedRules: driftGuard.violations.map(v => v.rule),
-      recoveryOk: cleanGuard.ok
-    }, JSON.stringify({ driftGuard, cleanGuard }, null, 2));
+    const negFormalDriftOk =
+      !driftGuard.ok &&
+      driftGuard.violations.some(
+        (v) => v.rule === 'formal-coverage-sha256-sync',
+      ) &&
+      cleanGuard.ok;
+    await recordStep(
+      plan.formalDrift,
+      negFormalDriftOk ? 'pass' : 'fail',
+      {
+        detectedRules: driftGuard.violations.map((v) => v.rule),
+        recoveryOk: cleanGuard.ok,
+      },
+      JSON.stringify({ driftGuard, cleanGuard }, null, 2),
+    );
 
     const cgSampleDir = path.join(sandbox, 'cg-contract-test');
     const cgSampleFile = path.join(cgSampleDir, 'cycle_guard.py');
     await mkdir(cgSampleDir, { recursive: true });
     await writeFile(cgSampleFile, 'def begin(:\n', 'utf8');
-    const cgBadSyntax = await verifyCycleGuardContract(cgSampleFile, { sandboxDir: sandbox });
+    const cgBadSyntax = await verifyCycleGuardContract(cgSampleFile, {
+      sandboxDir: sandbox,
+    });
     await writeFile(cgSampleFile, '# synthetic placeholder only\n', 'utf8');
-    const cgPlaceholder = await verifyCycleGuardContract(cgSampleFile, { sandboxDir: sandbox });
-    await writeFile(cgSampleFile, '# begin finish recruit-cycle.lock\n', 'utf8');
-    const cgCommentOnly = await verifyCycleGuardContract(cgSampleFile, { sandboxDir: sandbox });
-    await writeFile(cgSampleFile, '"""begin finish recruit-cycle.lock"""\n', 'utf8');
-    const cgDocstringOnly = await verifyCycleGuardContract(cgSampleFile, { sandboxDir: sandbox });
+    const cgPlaceholder = await verifyCycleGuardContract(cgSampleFile, {
+      sandboxDir: sandbox,
+    });
+    await writeFile(
+      cgSampleFile,
+      '# begin finish recruit-cycle.lock\n',
+      'utf8',
+    );
+    const cgCommentOnly = await verifyCycleGuardContract(cgSampleFile, {
+      sandboxDir: sandbox,
+    });
+    await writeFile(
+      cgSampleFile,
+      '"""begin finish recruit-cycle.lock"""\n',
+      'utf8',
+    );
+    const cgDocstringOnly = await verifyCycleGuardContract(cgSampleFile, {
+      sandboxDir: sandbox,
+    });
     await writeFile(
       cgSampleFile,
       [
@@ -1220,22 +2003,25 @@ async function runSuite(flags) {
         '    return LOCK_PATH',
         'def finish():',
         '    return None',
-        ''
+        '',
       ].join('\n'),
-      'utf8'
+      'utf8',
     );
-    const cgValidShape = await verifyCycleGuardContract(cgSampleFile, { sandboxDir: sandbox });
-    const negCgContractOk = !cgBadSyntax.ok
-      && cgBadSyntax.code === 'CONTRACT_SYNTAX_ERROR'
-      && !cgPlaceholder.ok
-      && cgPlaceholder.code === 'CONTRACT_DEFINITIONS_MISSING'
-      && !cgCommentOnly.ok
-      && cgCommentOnly.code === 'CONTRACT_DEFINITIONS_MISSING'
-      && !cgDocstringOnly.ok
-      && cgDocstringOnly.code === 'CONTRACT_DEFINITIONS_MISSING'
-      && cgValidShape.ok
-      && cgValidShape.scope === 'external-optional-contract-only'
-      && cgValidShape.budgetCoverageVerified === false;
+    const cgValidShape = await verifyCycleGuardContract(cgSampleFile, {
+      sandboxDir: sandbox,
+    });
+    const negCgContractOk =
+      !cgBadSyntax.ok &&
+      cgBadSyntax.code === 'CONTRACT_SYNTAX_ERROR' &&
+      !cgPlaceholder.ok &&
+      cgPlaceholder.code === 'CONTRACT_DEFINITIONS_MISSING' &&
+      !cgCommentOnly.ok &&
+      cgCommentOnly.code === 'CONTRACT_DEFINITIONS_MISSING' &&
+      !cgDocstringOnly.ok &&
+      cgDocstringOnly.code === 'CONTRACT_DEFINITIONS_MISSING' &&
+      cgValidShape.ok &&
+      cgValidShape.scope === 'external-optional-contract-only' &&
+      cgValidShape.budgetCoverageVerified === false;
     await recordStep(
       plan.cycleContract,
       negCgContractOk ? 'pass' : 'fail',
@@ -1245,60 +2031,96 @@ async function runSuite(flags) {
         commentOnlyRejectedCode: cgCommentOnly.code,
         docstringOnlyRejectedCode: cgDocstringOnly.code,
         validShapeOk: cgValidShape.ok,
-        budgetCoverageVerified: cgValidShape.budgetCoverageVerified
+        budgetCoverageVerified: cgValidShape.budgetCoverageVerified,
       },
-      JSON.stringify({ cgBadSyntax, cgPlaceholder, cgCommentOnly, cgDocstringOnly, cgValidShape }, null, 2)
+      JSON.stringify(
+        {
+          cgBadSyntax,
+          cgPlaceholder,
+          cgCommentOnly,
+          cgDocstringOnly,
+          cgValidShape,
+        },
+        null,
+        2,
+      ),
     );
 
-    const validStdout = 'WSL_WORKDIR=/tmp/x\nINSTALL_TEST_EXIT=0\nPASS: install-dependencies\nREGISTER_TEST_EXIT=0\nPASS: register-workspace-skills\nWSL_SHELL_PASS=1\n';
-    const evalGood = evaluateWslShellOutcome({ exitCode: 0, stdout: validStdout, wslWorkDir: '/tmp/x', wslCleaned: true });
+    const validStdout =
+      'WSL_WORKDIR=/tmp/x\nINSTALL_TEST_EXIT=0\nPASS: install-dependencies\nREGISTER_TEST_EXIT=0\nPASS: register-workspace-skills\nWSL_SHELL_PASS=1\n';
+    const evalGood = evaluateWslShellOutcome({
+      exitCode: 0,
+      stdout: validStdout,
+      wslWorkDir: '/tmp/x',
+      wslCleaned: true,
+    });
     const evalEarlyExit = evaluateWslShellOutcome({
       exitCode: 0,
-      stdout: 'WSL_WORKDIR=/tmp/x\nINSTALL_TEST_EXIT=0\nREGISTER_TEST_EXIT=0\nPASS: register-workspace-skills\nWSL_SHELL_PASS=1\n',
+      stdout:
+        'WSL_WORKDIR=/tmp/x\nINSTALL_TEST_EXIT=0\nREGISTER_TEST_EXIT=0\nPASS: register-workspace-skills\nWSL_SHELL_PASS=1\n',
       wslWorkDir: '/tmp/x',
-      wslCleaned: true
+      wslCleaned: true,
     });
     const evalMissingRegPass = evaluateWslShellOutcome({
       exitCode: 0,
-      stdout: 'WSL_WORKDIR=/tmp/x\nINSTALL_TEST_EXIT=0\nPASS: install-dependencies\nREGISTER_TEST_EXIT=0\nWSL_SHELL_PASS=1\n',
+      stdout:
+        'WSL_WORKDIR=/tmp/x\nINSTALL_TEST_EXIT=0\nPASS: install-dependencies\nREGISTER_TEST_EXIT=0\nWSL_SHELL_PASS=1\n',
       wslWorkDir: '/tmp/x',
-      wslCleaned: true
+      wslCleaned: true,
     });
-    const evalCleanNull = evaluateWslShellOutcome({ exitCode: 0, stdout: validStdout, wslWorkDir: '/tmp/x', wslCleaned: null });
-    const evalCleanFalse = evaluateWslShellOutcome({ exitCode: 0, stdout: validStdout, wslWorkDir: '/tmp/x', wslCleaned: false });
-    const evalNoWorkdir = evaluateWslShellOutcome({ exitCode: 0, stdout: validStdout, wslWorkDir: null, wslCleaned: true });
-    const negEvalOk = evalGood.ok
-      && !evalEarlyExit.ok && !evalEarlyExit.installDependenciesPassed
-      && !evalMissingRegPass.ok && !evalMissingRegPass.registerWorkspaceSkillsPassed
-      && !evalCleanNull.ok
-      && !evalCleanFalse.ok
-      && !evalNoWorkdir.ok;
-    await recordStep(
-      plan.shellOutcome,
-      negEvalOk ? 'pass' : 'fail',
-      {
-        validAccepted: evalGood.ok,
-        earlyExitInstallRejected: !evalEarlyExit.ok,
-        missingRegisterPassRejected: !evalMissingRegPass.ok,
-        cleanupNullRejected: !evalCleanNull.ok,
-        cleanupFalseRejected: !evalCleanFalse.ok,
-        missingWorkdirRejected: !evalNoWorkdir.ok
-      }
-    );
+    const evalCleanNull = evaluateWslShellOutcome({
+      exitCode: 0,
+      stdout: validStdout,
+      wslWorkDir: '/tmp/x',
+      wslCleaned: null,
+    });
+    const evalCleanFalse = evaluateWslShellOutcome({
+      exitCode: 0,
+      stdout: validStdout,
+      wslWorkDir: '/tmp/x',
+      wslCleaned: false,
+    });
+    const evalNoWorkdir = evaluateWslShellOutcome({
+      exitCode: 0,
+      stdout: validStdout,
+      wslWorkDir: null,
+      wslCleaned: true,
+    });
+    const negEvalOk =
+      evalGood.ok &&
+      !evalEarlyExit.ok &&
+      !evalEarlyExit.installDependenciesPassed &&
+      !evalMissingRegPass.ok &&
+      !evalMissingRegPass.registerWorkspaceSkillsPassed &&
+      !evalCleanNull.ok &&
+      !evalCleanFalse.ok &&
+      !evalNoWorkdir.ok;
+    await recordStep(plan.shellOutcome, negEvalOk ? 'pass' : 'fail', {
+      validAccepted: evalGood.ok,
+      earlyExitInstallRejected: !evalEarlyExit.ok,
+      missingRegisterPassRejected: !evalMissingRegPass.ok,
+      cleanupNullRejected: !evalCleanNull.ok,
+      cleanupFalseRejected: !evalCleanFalse.ok,
+      missingWorkdirRejected: !evalNoWorkdir.ok,
+    });
 
     if (flags['cycle-guard-fixture']) {
-      const contractResult = await verifyCycleGuardContract(flags['cycle-guard-fixture'], { sandboxDir: sandbox });
+      const contractResult = await verifyCycleGuardContract(
+        flags['cycle-guard-fixture'],
+        { sandboxDir: sandbox },
+      );
       await recordStep(
         plan.cycleGuard,
         contractResult.ok ? 'pass' : 'fail',
         contractResult,
-        JSON.stringify(contractResult, null, 2)
+        JSON.stringify(contractResult, null, 2),
       );
     } else {
       await recordStep(plan.cycleGuard, 'skipped', {
         bundledInRepo: false,
         budgetCoverageVerified: false,
-        reason: 'cycle_guard.py is not shipped in this repository; OneDrive/production extensions are intentionally excluded and not faked.'
+        reason:
+          'cycle_guard.py is not shipped in this repository; OneDrive/production extensions are intentionally excluded and not faked.',
       });
     }
 
@@ -1307,7 +2129,10 @@ async function runSuite(flags) {
       await recordStep(plan.shell, wslRes.ok ? 'pass' : 'fail', wslRes);
 
       const wslStageRoot = path.join(sandbox, 'wsl-fault-copy');
-      const { files: stageFiles } = await collectAllowlistEntries(REPO_ROOT, WSL_SHELL_ALLOWLIST);
+      const { files: stageFiles } = await collectAllowlistEntries(
+        REPO_ROOT,
+        WSL_SHELL_ALLOWLIST,
+      );
       for (const item of stageFiles) {
         const dest = path.join(wslStageRoot, ...item.relPosix.split('/'));
         await mkdir(path.dirname(dest), { recursive: true });
@@ -1317,36 +2142,52 @@ async function runSuite(flags) {
       const regFile = path.join(wslStageRoot, ...regRel.split('/'));
       const regOriginal = await readFile(regFile, 'utf8');
       if (!regOriginal.includes('relative_target=../../skills/$skill_name')) {
-        throw new Error('Expected anchor missing in register-workspace-skills.sh');
+        throw new Error(
+          'Expected anchor missing in register-workspace-skills.sh',
+        );
       }
       await writeFile(
         regFile,
-        regOriginal.replace('relative_target=../../skills/$skill_name', 'relative_target=../../skills/BROKEN-$skill_name'),
-        'utf8'
+        regOriginal.replace(
+          'relative_target=../../skills/$skill_name',
+          'relative_target=../../skills/BROKEN-$skill_name',
+        ),
+        'utf8',
       );
       const wslBroken = await runWslShell(wslStageRoot);
       await writeFile(regFile, regOriginal, 'utf8');
       const wslRestored = await runWslShell(wslStageRoot);
-      const wslDeleted = path.join(wslStageRoot, 'tests', 'register-workspace-skills.test.sh');
+      const wslDeleted = path.join(
+        wslStageRoot,
+        'tests',
+        'register-workspace-skills.test.sh',
+      );
       const delOrig = await readFile(wslDeleted, 'utf8');
       await rm(wslDeleted, { force: true });
       const wslMissing = await runWslShell(wslStageRoot);
       await writeFile(wslDeleted, delOrig, 'utf8');
-      const installTestFile = path.join(wslStageRoot, 'tests', 'install-dependencies.test.sh');
+      const installTestFile = path.join(
+        wslStageRoot,
+        'tests',
+        'install-dependencies.test.sh',
+      );
       const installOrig = await readFile(installTestFile, 'utf8');
       await writeFile(installTestFile, '#!/bin/sh\nexit 0\n', 'utf8');
       const wslEarlyExit = await runWslShell(wslStageRoot);
       await writeFile(installTestFile, installOrig, 'utf8');
-      const negWslFaultOk = !wslBroken.ok
-        && wslBroken.registerWorkspaceSkillsPassed === false
-        && wslRestored.ok
-        && wslRestored.registerWorkspaceSkillsPassed === true
-        && wslRestored.wslWorkDirRemoved === true
-        && !wslMissing.ok
-        && wslMissing.omittedDeleted.includes('tests/register-workspace-skills.test.sh')
-        && !wslEarlyExit.ok
-        && wslEarlyExit.installDependenciesExit === 0
-        && wslEarlyExit.installDependenciesPassed === false;
+      const negWslFaultOk =
+        !wslBroken.ok &&
+        wslBroken.registerWorkspaceSkillsPassed === false &&
+        wslRestored.ok &&
+        wslRestored.registerWorkspaceSkillsPassed === true &&
+        wslRestored.wslWorkDirRemoved === true &&
+        !wslMissing.ok &&
+        wslMissing.omittedDeleted.includes(
+          'tests/register-workspace-skills.test.sh',
+        ) &&
+        !wslEarlyExit.ok &&
+        wslEarlyExit.installDependenciesExit === 0 &&
+        wslEarlyExit.installDependenciesPassed === false;
       await recordStep(
         plan.shellProof,
         negWslFaultOk ? 'pass' : 'fail',
@@ -1358,9 +2199,13 @@ async function runSuite(flags) {
           omittedDeleted: wslMissing.omittedDeleted,
           earlyExitInstallRejected: !wslEarlyExit.ok,
           earlyExitInstallExit: wslEarlyExit.installDependenciesExit,
-          earlyExitInstallPassed: wslEarlyExit.installDependenciesPassed
+          earlyExitInstallPassed: wslEarlyExit.installDependenciesPassed,
         },
-        JSON.stringify({ wslBroken, wslRestored, wslMissing, wslEarlyExit }, null, 2)
+        JSON.stringify(
+          { wslBroken, wslRestored, wslMissing, wslEarlyExit },
+          null,
+          2,
+        ),
       );
     }
   } finally {
@@ -1381,12 +2226,13 @@ async function runSuite(flags) {
     sandboxRemoved = false;
   }
 
-  if (steps.length !== expected.length) throw new Error('Incomplete verification plan');
+  if (steps.length !== expected.length)
+    throw new Error('Incomplete verification plan');
   const counts = {
     total: steps.length,
-    pass: steps.filter(s => s.status === 'pass').length,
-    fail: steps.filter(s => s.status === 'fail').length,
-    skipped: steps.filter(s => s.status === 'skipped').length
+    pass: steps.filter((s) => s.status === 'pass').length,
+    fail: steps.filter((s) => s.status === 'fail').length,
+    skipped: steps.filter((s) => s.status === 'skipped').length,
   };
   const summary = {
     ok: counts.fail === 0 && (flags['keep-sandbox'] || sandboxRemoved),
@@ -1397,32 +2243,43 @@ async function runSuite(flags) {
     sandboxRemoved,
     evidenceDir: evidenceCreatedByUs ? evidenceDir : flags['evidence-dir'],
     counts,
-    steps
+    steps,
   };
-  await writeFile(path.join(evidenceDir, 'summary.json'), `${JSON.stringify(summary, null, 2)}\n`, 'utf8');
+  await writeFile(
+    path.join(evidenceDir, 'summary.json'),
+    `${JSON.stringify(summary, null, 2)}\n`,
+    'utf8',
+  );
   return summary;
 }
 
 async function main() {
   const { command, flags } = parseFlags(process.argv.slice(2));
   if (flags['list-steps']) {
-    process.stdout.write(JSON.stringify(Object.values(verificationPlan(flags)), null, 2) + '\n');
+    process.stdout.write(
+      JSON.stringify(Object.values(verificationPlan(flags)), null, 2) + '\n',
+    );
     return;
   }
   if (command === 'doctor') {
-    const result = await runDoctor(flags.root ? path.resolve(flags.root) : REPO_ROOT);
+    const result = await runDoctor(
+      flags.root ? path.resolve(flags.root) : REPO_ROOT,
+    );
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     process.exitCode = result.ok ? 0 : 1;
     return;
   }
   if (command === 'parity') {
-    const result = await checkHostParity(flags.root ? path.resolve(flags.root) : REPO_ROOT);
+    const result = await checkHostParity(
+      flags.root ? path.resolve(flags.root) : REPO_ROOT,
+    );
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     process.exitCode = result.ok ? 0 : 1;
     return;
   }
   if (command === 'cycle-guard-check') {
-    if (!flags.file) throw new Error('Missing required --file <external-script>');
+    if (!flags.file)
+      throw new Error('Missing required --file <external-script>');
     const result = await verifyCycleGuardContract(flags.file);
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     process.exitCode = result.ok ? 0 : 1;
@@ -1430,37 +2287,64 @@ async function main() {
   }
   if (command === 'wsl-shell') {
     const evidenceDir = flags['evidence-dir']
-      ? await createExclusiveEvidenceDir(flags['evidence-dir'], { repoRoot: REPO_ROOT })
+      ? await createExclusiveEvidenceDir(flags['evidence-dir'], {
+          repoRoot: REPO_ROOT,
+        })
       : null;
-    const result = await runWslShell(flags.root ? path.resolve(flags.root) : REPO_ROOT, { evidenceDir });
+    const result = await runWslShell(
+      flags.root ? path.resolve(flags.root) : REPO_ROOT,
+      { evidenceDir },
+    );
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     process.exitCode = result.ok ? 0 : 1;
     return;
   }
   if (command === 'node-check') {
     const evidenceDir = flags['evidence-dir']
-      ? await createExclusiveEvidenceDir(flags['evidence-dir'], { repoRoot: REPO_ROOT })
+      ? await createExclusiveEvidenceDir(flags['evidence-dir'], {
+          repoRoot: REPO_ROOT,
+        })
       : null;
-    const result = await runIsolatedNodeCheck(flags.root ? path.resolve(flags.root) : REPO_ROOT, { evidenceDir });
+    const result = await runIsolatedNodeCheck(
+      flags.root ? path.resolve(flags.root) : REPO_ROOT,
+      { evidenceDir },
+    );
     process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     process.exitCode = result.ok ? 0 : 1;
     return;
   }
   if (command === 'check') {
     const evidenceDir = flags['evidence-dir']
-      ? await createExclusiveEvidenceDir(flags['evidence-dir'], { repoRoot: REPO_ROOT })
+      ? await createExclusiveEvidenceDir(flags['evidence-dir'], {
+          repoRoot: REPO_ROOT,
+        })
       : await mkdtemp(path.join(os.tmpdir(), 'rc-verify-check-evidence-'));
-    const nodeRes = await runIsolatedNodeCheck(flags.root ? path.resolve(flags.root) : REPO_ROOT, { evidenceDir });
-    const wslRes = await runWslShell(flags.root ? path.resolve(flags.root) : REPO_ROOT, { evidenceDir });
+    const nodeRes = await runIsolatedNodeCheck(
+      flags.root ? path.resolve(flags.root) : REPO_ROOT,
+      { evidenceDir },
+    );
+    const wslRes = await runWslShell(
+      flags.root ? path.resolve(flags.root) : REPO_ROOT,
+      { evidenceDir },
+    );
     const allChecksPassed = nodeRes.ok && wslRes.ok;
     const summary = {
       ok: allChecksPassed,
       allChecksPassed,
       evidenceDir,
-      nodeCheck: { ...nodeRes, shellExecuted: true, shellPassed: wslRes.ok, allChecksPassed },
-      wslShell: wslRes
+      nodeCheck: {
+        ...nodeRes,
+        shellExecuted: true,
+        shellPassed: wslRes.ok,
+        allChecksPassed,
+      },
+      wslShell: wslRes,
     };
-    await writeFile(path.join(evidenceDir, 'check-summary.json'), `${JSON.stringify(summary, null, 2)}\n`, 'utf8');
+    await writeFile(
+      path.join(evidenceDir, 'check-summary.json'),
+      `${JSON.stringify(summary, null, 2)}\n`,
+      'utf8',
+    );
     process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
     process.exitCode = allChecksPassed ? 0 : 1;
     return;
@@ -1471,11 +2355,16 @@ async function main() {
     process.exitCode = result.ok ? 0 : 1;
     return;
   }
-  throw new Error(`Unknown command "${command}". Usage: verify-offline.mjs --list-steps | <doctor|parity|run|node-check|wsl-shell|check|cycle-guard-check> [--root <dir>] [--evidence-dir <new-dir>] [--cycle-guard-fixture <file>] [--file <path>] [--with-wsl]`);
+  throw new Error(
+    `Unknown command "${command}". Usage: verify-offline.mjs --list-steps | <doctor|parity|run|node-check|wsl-shell|check|cycle-guard-check> [--root <dir>] [--evidence-dir <new-dir>] [--cycle-guard-fixture <file>] [--file <path>] [--with-wsl]`,
+  );
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  main().catch(err => {
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href
+) {
+  main().catch((err) => {
     process.stderr.write(`${JSON.stringify({ error: err.message })}\n`);
     process.exitCode = 1;
   });
